@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { formatUnits, parseUnits } from 'viem';
-import { minOutFor, type Quote } from '@blazephoenix/sdk';
+import { minOutFor, thirdPartySignals, type Quote, type ThirdPartySignals } from '@blazephoenix/sdk';
 import {
   CHAIN_NAMES, EXPLORERS, SITE, resolveOptions, isAddress,
   type Address, type ChainId, type Eip1193Provider, type ResolvedConfig, type WidgetOptions,
@@ -15,6 +15,7 @@ import { LOGO_DATA_URI } from './logo.js';
 import { tokenIcon } from './logos.js';
 import { alertsFor } from './alerts.js';
 import { searchDexscreener } from './dexscreener.js';
+import { partnerView, THIRD_PARTY_LABEL, THIRD_PARTY_NOTE } from './partners.js';
 import { TOKEN_LIST } from './tokens.js';
 import { STYLES } from './styles.js';
 import { discoverWallets, requestAccount } from './wallet.js';
@@ -86,6 +87,8 @@ export class SwapWidget {
   private riskAccepted = false;
   private wallets: { name: string; icon?: string; provider: Eip1193Provider }[] | null = null;
   private extra = new Map<string, Tok>();
+  /** Third-party signals per chain:address (undefined while loading); fetched once, for stocks and unlisted tokens. */
+  private signals = new Map<string, ThirdPartySignals | undefined>();
   private ui = {} as Record<string, HTMLElement>;
   private detach: (() => void)[] = [];
 
@@ -205,6 +208,21 @@ export class SwapWidget {
       const v = parseUnits(a, this.tin.decimals);
       return v > 0n ? v : undefined;
     } catch { return undefined; }
+  }
+
+  private sigKey(t: Tok) { return `${this.chainId}:${t.address.toLowerCase()}`; }
+
+  /** Cached signals for a stock or unlisted token; starts the one fetch the first time it is asked. */
+  private signalsFor(t: Tok): ThirdPartySignals | undefined {
+    if (t.address === 'ETH' || (t.listed && !t.issuer)) return undefined;
+    const k = this.sigKey(t);
+    if (!this.signals.has(k)) {
+      this.signals.set(k, undefined);
+      void thirdPartySignals({ chainId: this.chainId, address: t.address })
+        .then((s) => { this.signals.set(k, s); this.renderState(); })
+        .catch(() => {});
+    }
+    return this.signals.get(k);
   }
 
   private invalidate() {
@@ -523,7 +541,18 @@ export class SwapWidget {
         ['Route', `${q.checks.routeShape.hops} hop${q.checks.routeShape.hops === 1 ? '' : 's'} · protocol fee included`],
         ['Router', h('a', { href: `${EXPLORERS[this.chainId]}/address/${q.router}`, target: '_blank', rel: 'noopener' }, `${short(q.router)} · v${q.version} · ${src}`)],
       ];
-      for (const t of [this.tin, this.tout]) if (t.issuer) rows.push([`${t.symbol} issuer`, h('span', { class: 'issuer' }, ISSUER[t.issuer])]);
+      const unit = (usd: string | null, v: bigint | undefined, d: number) => {
+        const n = usd === null || !v ? NaN : Number(usd) / Number(formatUnits(v, d));
+        return Number.isFinite(n) && n > 0 ? n : null;
+      };
+      let thirdParty = false;
+      for (const [t, price] of [[this.tin, unit(this.usdIn, amt, this.tin.decimals)], [this.tout, unit(this.usdOut, q.amountOut, this.tout.decimals)]] as const) {
+        const pv = partnerView(t.symbol, this.signalsFor(t), price, EXPLORERS[this.chainId]);
+        if (t.issuer) rows.push([`${t.symbol} issuer`, h('span', { class: 'issuer' }, ISSUER[t.issuer], pv.verifiedBy ? h('i', { class: 'verified' }, ` · ✓ ${pv.verifiedBy}`) : null)]);
+        rows.push(...pv.rows);
+        thirdParty ||= !!pv.verifiedBy || pv.rows.length > 0;
+      }
+      if (thirdParty) rows.push(['', h('span', { class: 'tp', title: THIRD_PARTY_NOTE }, `${THIRD_PARTY_LABEL} · ${THIRD_PARTY_NOTE}`)]);
       if (this.review?.wrapFirst) rows.push(['Steps', 'wrap ETH → approve WETH → swap']);
       else if (this.review?.plan.approval) rows.push(['Steps', `approve ${this.tin.symbol} (exact amount) → swap`]);
       details.append(...rows.map(([k, v]) => h('div', { class: 'drow' }, h('span', {}, k), h('span', {}, v))));
@@ -535,6 +564,10 @@ export class SwapWidget {
         unlisted: [this.tin, this.tout].filter((t) => !t.listed).map((t) => ({ symbol: t.symbol, link: `${EXPLORERS[this.chainId]}/token/${t.address}` })),
       })
       : { alerts: [], needsAccept: false };
+    if (q) for (const t of [this.tin, this.tout]) {
+      const a = partnerView(t.symbol, this.signals.get(this.sigKey(t)), null, EXPLORERS[this.chainId]).alert;
+      if (a) list.push(a);
+    }
     this.ui.alerts.replaceChildren(...list.map((a) => h('div', { class: `alert ${a.level}`, role: a.level === 'danger' ? 'alert' : 'note' },
       h('b', {}, `⚠ ${a.title}`), h('p', {}, a.text),
       a.link ? h('a', { href: a.link, target: '_blank', rel: 'noopener' }, 'Check the address ↗') : null,

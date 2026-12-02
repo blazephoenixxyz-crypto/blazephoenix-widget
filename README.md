@@ -128,12 +128,21 @@ A name that is not on the list is also looked up on Dexscreener, keeping only po
 
 The bands are the same as in the BlazePhoenix app. From 5 % price impact, an amber warning shows the estimated loss in USD. From 15 %, a red panel appears, and the swap cannot be reviewed until the user ticks that they accept the impact. Any change to the order clears the tick. A token that is not on the list gets its own warning, with a link to its page on the explorer.
 
+## Third-party signals
+
+For tokenized stocks and for tokens that are not on the list, the widget asks two independent services, through the SDK's `thirdPartySignals`. Both are labelled *Third-party data source*: they are run by their own teams, not by BlazePhoenix, and they never block a swap or change the quote.
+
+- [Proof of Stock](https://proofofstock.com) checks the address against the issuer's own list. On the list, the issuer row reads *Issued by Coinbase · ✓ Verified by Proof of Stock*. A token that resembles a listed stock gets a warning with the listed address. Not being on the list does not mean a token is fake.
+- [StockGuard](https://stockguard.dev) gives a read-only NAV reference and the gap between the swap price and that reference. It is not advice. When the US market is closed, the row says the reference may lag.
+
+When a service does not answer, its row is not shown. StockGuard currently answers cross-origin requests from blazephoenix.xyz only, so on other sites its row stays hidden.
+
 ## Content Security Policy
 
 If your site sets a CSP, allow:
 
 - `script-src https://blazephoenix.xyz`, for the script tag;
-- `connect-src https://blazephoenix.xyz https://api.dexscreener.com` (manifest; token search for names not on the list) plus your RPC endpoints, or the public endpoints listed in `src/config.ts`;
+- `connect-src https://blazephoenix.xyz https://api.dexscreener.com https://proofofstock.com https://stockguard.dev` (manifest; token search for names not on the list; third-party signals) plus your RPC endpoints, or the public endpoints listed in `src/config.ts`;
 - `img-src data: https://blazephoenix.xyz https://raw.githubusercontent.com https://dd.dexscreener.com`, for the inline logo, wallet icons and token logos (a token whose logo cannot load shows a monogram);
 - `frame-src https://blazephoenix.xyz`, for the iframe.
 

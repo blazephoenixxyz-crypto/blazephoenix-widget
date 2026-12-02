@@ -68,7 +68,9 @@ input{font:inherit;color:inherit}
 .prow span.addr{font-family:ui-monospace,monospace;font-size:11px}
 .prow.stock{box-shadow:inset 2px 0 0 var(--acc)}
 .badge{font-style:normal;font-size:10px;font-weight:700;margin-left:6px;padding:1px 6px;border-radius:999px;border:1px solid var(--acc);color:var(--acc);vertical-align:1px}
-.drow .issuer{color:var(--acc);font-weight:600}
+.drow span.issuer{color:var(--acc);font-weight:600}
+.drow span.issuer i.verified{font-style:normal;color:var(--ok)}
+.drow span.tp{font-size:10.5px;text-align:left;color:var(--mut);font-weight:400;line-height:1.35}
 .alerts{display:flex;flex-direction:column;gap:8px;margin-top:10px}
 .alerts:empty{display:none}
 .alert{border-radius:12px;padding:10px 12px;font-size:12.5px;border:1px solid}
