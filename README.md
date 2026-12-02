@@ -128,7 +128,7 @@ If your site sets a CSP, allow:
 
 - `script-src https://blazephoenix.xyz`, for the script tag;
 - `connect-src https://blazephoenix.xyz` (manifest) plus your RPC endpoints, or the public endpoints listed in `src/config.ts`;
-- `img-src data:`, for the inline logo and wallet icons;
+- `img-src data: https://raw.githubusercontent.com https://dd.dexscreener.com`, for the inline logo, wallet icons and token logos (a token whose logo cannot load shows a monogram);
 - `frame-src https://blazephoenix.xyz`, for the iframe.
 
 ## Build from source

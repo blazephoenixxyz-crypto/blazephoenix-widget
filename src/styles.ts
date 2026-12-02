@@ -22,7 +22,7 @@ input{font:inherit;color:inherit}
 .amt,.out{flex:1;min-width:0;background:none;border:0;outline:0;font-size:26px;font-weight:600;padding:0}
 .out{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .amt::placeholder{color:var(--mut)}
-.tok{display:flex;align-items:center;gap:6px;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-weight:700;white-space:nowrap}
+.tok{display:flex;align-items:center;gap:6px;padding-left:6px!important;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-weight:700;white-space:nowrap}
 .caret{color:var(--mut);font-size:11px}
 .flip-wrap{display:flex;justify-content:center;margin:-6px 0;position:relative;z-index:1}
 .flip{width:32px;height:32px;border-radius:10px;background:var(--bg);border:1px solid var(--line);color:var(--acc)}
@@ -54,6 +54,9 @@ input{font:inherit;color:inherit}
 .search{width:100%;background:var(--well);border:1px solid var(--line);border-radius:12px;padding:10px 12px;outline:0}
 .plist{margin-top:10px;overflow:auto;flex:1;display:grid;align-content:start;gap:2px}
 .prow{display:flex;align-items:center;gap:10px;text-align:left;background:none;border:0;border-radius:10px;padding:8px}
+.pname{display:flex;flex-direction:column;min-width:0}
+.ticon{flex:none;border-radius:50%;background:var(--line);object-fit:cover}
+.ticon.mono{display:inline-flex;align-items:center;justify-content:center;font-weight:800;color:#031018;background:linear-gradient(135deg,var(--acc),var(--acc2))}
 .prow:hover{background:var(--well)}
 .prow span{color:var(--mut);font-size:12px}
 .prow.imp b{color:var(--acc)}

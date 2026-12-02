@@ -12,6 +12,7 @@ import {
 } from './config.js';
 import { Engine, explain, switchChain, type Review } from './engine.js';
 import { LOGO_DATA_URI } from './logo.js';
+import { tokenIcon } from './logos.js';
 import { TOKEN_LIST } from './tokens.js';
 import { STYLES } from './styles.js';
 import { discoverWallets, requestAccount } from './wallet.js';
@@ -420,7 +421,7 @@ export class SwapWidget {
 
   private tokenButton(side: 'in' | 'out') {
     const t = side === 'in' ? this.tin : this.tout;
-    return h('button', { class: 'tok', onclick: () => { this.picker = side; this.render(); } }, t.symbol, h('span', { class: 'caret' }, '▾'));
+    return h('button', { class: 'tok', onclick: () => { this.picker = side; this.render(); } }, tokenIcon(this.chainId, t.address, t.symbol), t.symbol, h('span', { class: 'caret' }, '▾'));
   }
 
   private pickerView(side: 'in' | 'out') {
@@ -436,7 +437,7 @@ export class SwapWidget {
           this.picker = null;
           this.invalidate();
         },
-      }, h('b', {}, t.symbol), h('span', {}, t.listed ? t.name : `${t.name} · not on the list`))));
+      }, tokenIcon(this.chainId, t.address, t.symbol, 28), h('div', { class: 'pname' }, h('b', {}, t.symbol), h('span', {}, t.listed ? t.name : `${t.name} · not on the list`)))));
       if (isAddress(q.trim()) && !rows.length) {
         listEl.append(h('button', { class: 'prow imp', onclick: () => void this.importToken(q.trim(), side) }, h('b', {}, 'Use this address'), h('span', {}, 'Not on the list: check it is the token you mean.')));
       }
