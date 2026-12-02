@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BlazePhoenix swap widget: examples</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 32px; background: #f4f4f5; color: #18181b; }
+    main { display: grid; gap: 40px; grid-template-columns: repeat(auto-fit, minmax(340px, 440px)); }
+    h2 { font-size: 16px; margin: 0 0 12px; }
+    code { font-size: 13px; }
+  </style>
+</head>
+<body>
+  <h1>BlazePhoenix swap widget</h1>
+  <p>Built with <code>npm run build</code>. Serve the repository root and open <code>/examples/</code>.
+     On your own site, use <code>https://blazephoenix.xyz/widget.js</code> instead of <code>../dist/widget.js</code>.</p>
+  <main>
+    <section>
+      <h2>1. One script tag</h2>
+      <!-- Public nodes, addresses from the published manifest, the visitor's own wallet. -->
+      <script src="../dist/widget.js" data-chain="base" data-in="ETH" data-out="USDC" data-amount="0.01"></script>
+    </section>
+
+    <section>
+      <h2>2. Your nodes, light theme, two networks</h2>
+      <div id="box-2"></div>
+      <!-- data-rpc-<chainId> per network, https:// or wss:// only. Public nodes stay as fallback. -->
+      <script src="../dist/widget.js" data-target="#box-2" data-theme="light"
+              data-chains="arbitrum,base" data-chain="arbitrum" data-slippage="1"
+              data-rpc-42161="https://arb1.arbitrum.io/rpc"
+              data-rpc-8453="https://mainnet.base.org"></script>
+    </section>
+
+    <section>
+      <h2>3. The host site's wallet</h2>
+      <div id="box-3"></div>
+      <!-- data-manual: no auto-mount; mount() takes the options, including your EIP-1193 provider. -->
+      <script src="../dist/widget.js" data-manual></script>
+      <script src="./config.js"></script>
+    </section>
+  </main>
+</body>
+</html>

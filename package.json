@@ -1,0 +1,32 @@
+{
+  "name": "@blazephoenix/swap-widget",
+  "version": "0.1.0",
+  "description": "Embeddable BlazePhoenix swap widget: one script tag, your RPC per network, contract addresses from the published deployment manifest, your wallet or the host site's.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/blazephoenixxyz-crypto/blazephoenix-widget.git"
+  },
+  "homepage": "https://blazephoenix.xyz/developers/#widget",
+  "bugs": "https://github.com/blazephoenixxyz-crypto/blazephoenix-widget/issues",
+  "keywords": ["blazephoenix", "swap", "widget", "embed", "dex", "dex-aggregator", "eip-1193", "eip-6963", "base", "ethereum", "optimism", "arbitrum", "robinhood-chain"],
+  "files": ["dist", "src", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts",
+    "check": "npm run typecheck && npm run build && npm test"
+  },
+  "dependencies": {
+    "@blazephoenix/sdk": "1.9.0",
+    "viem": "^2.21.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "esbuild": "^0.27.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "engines": { "node": ">=20" }
+}

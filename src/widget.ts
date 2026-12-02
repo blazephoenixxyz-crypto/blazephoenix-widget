@@ -1,0 +1,492 @@
+// =============================================================================
+//  The swap card. Plain DOM inside a Shadow Root: the host page's CSS cannot
+//  reach in and ours cannot leak out. Every dynamic string (token symbols read
+//  from chain included) goes through textContent, never innerHTML.
+// =============================================================================
+
+import { formatUnits, parseUnits } from 'viem';
+import { minOutFor, type Quote } from '@blazephoenix/sdk';
+import {
+  CHAIN_NAMES, EXPLORERS, SITE, resolveOptions, isAddress,
+  type Address, type ChainId, type Eip1193Provider, type ResolvedConfig, type WidgetOptions,
+} from './config.js';
+import { Engine, explain, switchChain, type Review } from './engine.js';
+import { LOGO_DATA_URI } from './logo.js';
+import { TOKEN_LIST } from './tokens.js';
+import { STYLES } from './styles.js';
+import { discoverWallets, requestAccount } from './wallet.js';
+
+export const VERSION = '0.1.0';
+
+interface Tok { symbol: string; name: string; address: string; decimals: number; listed: boolean }
+
+type Child = Node | string | null | undefined | false;
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, string | boolean | ((e: Event) => void)> = {}, ...kids: Child[]): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (typeof v === 'function') el.addEventListener(k.replace(/^on/, ''), v as EventListener);
+    else if (v === true) el.setAttribute(k, '');
+    else if (v !== false) el.setAttribute(k, v);
+  }
+  for (const c of kids) if (c !== null && c !== undefined && c !== false) el.append(c);
+  return el;
+}
+
+/** Up to 6 significant decimals, never scientific notation. */
+export function fmt(v: bigint, decimals: number): string {
+  const s = formatUnits(v, decimals);
+  const [i, f = ''] = s.split('.');
+  if (!f) return i;
+  if (i !== '0') return `${i}.${f.slice(0, 6)}`.replace(/\.?0+$/, '');
+  const lead = f.match(/^0*/)![0].length;
+  return `0.${f.slice(0, lead + 6)}`.replace(/\.?0+$/, '') || '0';
+}
+
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+
+export class SwapWidget {
+  private cfg: ResolvedConfig;
+  private engine: Engine;
+  private root: ShadowRoot;
+  private host: HTMLElement;
+  private chainId: ChainId;
+  private tin!: Tok;
+  private tout!: Tok;
+  private amount: string;
+  private slippageBps: number;
+  private customMin = '';
+  private quote?: Quote;
+  private review?: Review;
+  private seq = 0;
+  private timer?: ReturnType<typeof setTimeout>;
+  private provider?: Eip1193Provider;
+  private hostProvider: boolean;
+  private account?: Address;
+  private busy = false;
+  private status: { kind: 'info' | 'error' | 'ok'; text: string; link?: string } | null = null;
+  private picker: 'in' | 'out' | null = null;
+  private wallets: { name: string; icon?: string; provider: Eip1193Provider }[] | null = null;
+  private extra = new Map<string, Tok>();
+  private ui = {} as Record<string, HTMLElement>;
+  private detach: (() => void)[] = [];
+
+  constructor(target: HTMLElement, options: WidgetOptions = {}) {
+    this.cfg = resolveOptions(options);
+    for (const w of this.cfg.warnings) console.warn(`[BlazePhoenix widget] ${w}`);
+    this.engine = new Engine(this.cfg);
+    this.chainId = this.cfg.chainId;
+    this.amount = this.cfg.amount;
+    this.slippageBps = this.cfg.slippageBps;
+    for (const t of this.cfg.tokens) this.extra.set(`${t.chainId}:${t.address.toLowerCase()}`, { symbol: t.symbol, name: t.name ?? t.symbol, address: t.address, decimals: t.decimals, listed: true });
+    this.host = target;
+    this.root = target.shadowRoot ?? target.attachShadow({ mode: 'open' });
+    this.hostProvider = !!this.cfg.provider;
+    this.setTokensFor(this.chainId, this.cfg.tokenIn, this.cfg.tokenOut);
+    this.render();
+    if (this.cfg.provider) void this.useProvider(this.cfg.provider, false);
+    this.schedule(0);
+  }
+
+  // ── tokens ────────────────────────────────────────────────────────────────
+
+  private list(chainId: ChainId): Tok[] {
+    const base = (TOKEN_LIST[chainId] ?? []).map((t) => ({ ...t, listed: true }));
+    const mine = [...this.extra.entries()].filter(([k]) => k.startsWith(`${chainId}:`)).map(([, t]) => t);
+    return [...base, ...mine.filter((m) => !base.some((b) => b.address.toLowerCase() === m.address.toLowerCase()))];
+  }
+
+  private find(chainId: ChainId, ref: string): Tok | undefined {
+    const r = ref.toLowerCase();
+    return this.list(chainId).find((t) => t.address.toLowerCase() === r || t.symbol.toLowerCase() === r);
+  }
+
+  /** Output side: WETH instead of ETH (the Router delivers WETH). */
+  private outputs(chainId: ChainId): Tok[] {
+    return this.list(chainId).filter((t) => t.address !== 'ETH');
+  }
+
+  private setTokensFor(chainId: ChainId, inRef: string, outRef: string) {
+    const list = this.list(chainId);
+    this.tin = this.find(chainId, inRef) ?? list[0];
+    const o = this.find(chainId, outRef);
+    this.tout = o && o.address !== 'ETH' ? o : this.outputs(chainId).find((t) => /^(USDC|USDG)$/.test(t.symbol)) ?? this.outputs(chainId)[0];
+    if (this.tin.address === this.tout.address) this.tout = this.outputs(chainId).find((t) => t.address !== this.tin.address)!;
+    if (isAddress(inRef) && !this.find(chainId, inRef)) void this.importToken(inRef, 'in');
+    if (isAddress(outRef) && !this.find(chainId, outRef)) void this.importToken(outRef, 'out');
+  }
+
+  private async importToken(address: string, side: 'in' | 'out') {
+    try {
+      const info = await this.engine.tokenInfo(this.chainId, address);
+      const t: Tok = { symbol: info.symbol.replace(/[^\w.\-]/g, '').slice(0, 16) || '???', name: info.name.slice(0, 40), address: info.address, decimals: info.decimals, listed: false };
+      this.extra.set(`${this.chainId}:${t.address.toLowerCase()}`, t);
+      if (side === 'in') this.tin = t; else this.tout = t;
+      this.picker = null;
+      this.invalidate();
+    } catch (e) {
+      this.setStatus('error', `Could not read that token on ${CHAIN_NAMES[this.chainId]}: ${explain(e)}`);
+    }
+  }
+
+  // ── wallet ────────────────────────────────────────────────────────────────
+
+  /** The host site's wallet, or a later swap of it. */
+  async useProvider(p: Eip1193Provider, prompt: boolean) {
+    this.detach.forEach((d) => d());
+    this.detach = [];
+    this.provider = p;
+    const onAccounts = (a: string[]) => { this.account = a?.[0] && isAddress(a[0]) ? (a[0] as Address) : undefined; this.invalidate(); };
+    const onChain = (c: string) => {
+      const id = Number.parseInt(c, 16) as ChainId;
+      if (this.hostProvider && this.cfg.followProviderChain && this.cfg.chains.includes(id) && id !== this.chainId) this.setChain(id);
+      else this.renderState();
+    };
+    p.on?.('accountsChanged', onAccounts);
+    p.on?.('chainChanged', onChain);
+    this.detach.push(() => { p.removeListener?.('accountsChanged', onAccounts); p.removeListener?.('chainChanged', onChain); });
+    try {
+      this.account = await requestAccount(p, prompt);
+      if (this.hostProvider && this.cfg.followProviderChain) onChain(String(await p.request({ method: 'eth_chainId' })));
+    } catch (e) {
+      this.setStatus('error', explain(e));
+    }
+    this.invalidate();
+  }
+
+  /** Swap the host provider at runtime (e.g. after the host's own connect flow). */
+  setProvider(p: Eip1193Provider | undefined) {
+    if (!p) { this.provider = undefined; this.account = undefined; this.hostProvider = false; this.invalidate(); return; }
+    this.hostProvider = true;
+    void this.useProvider(p, false);
+  }
+
+  private async connect() {
+    if (this.hostProvider && this.provider) { await this.useProvider(this.provider, true); return; }
+    const found = await discoverWallets();
+    if (!found.length) { this.setStatus('error', 'No browser wallet found. Install one, or open this page in your wallet\'s browser.'); return; }
+    if (found.length === 1) { await this.useProvider(found[0].provider, true); return; }
+    this.wallets = found;
+    this.render();
+  }
+
+  private disconnect() {
+    this.detach.forEach((d) => d());
+    this.detach = [];
+    this.provider = undefined;
+    this.account = undefined;
+    this.invalidate();
+  }
+
+  // ── quotes ────────────────────────────────────────────────────────────────
+
+  private amountIn(): bigint | undefined {
+    const a = this.amount.trim();
+    if (!/^\d*\.?\d*$/.test(a) || !/\d/.test(a)) return undefined;
+    try {
+      const v = parseUnits(a, this.tin.decimals);
+      return v > 0n ? v : undefined;
+    } catch { return undefined; }
+  }
+
+  private invalidate() {
+    this.review = undefined;
+    this.render();
+    this.schedule(350);
+  }
+
+  private schedule(ms: number) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.refresh(), ms);
+  }
+
+  private async refresh() {
+    const n = ++this.seq;
+    const amt = this.amountIn();
+    if (!amt) { this.quote = undefined; this.renderState(); return; }
+    this.ui.out && (this.ui.out.textContent = '…');
+    try {
+      const q = await this.engine.quote(this.chainId, this.tin.address, this.tout.address, amt);
+      if (n !== this.seq) return;
+      this.quote = q;
+      if (this.status?.kind === 'error') this.status = null;
+    } catch (e) {
+      if (n !== this.seq) return;
+      this.quote = undefined;
+      this.status = { kind: 'error', text: explain(e) };
+    }
+    this.renderState();
+    void this.refreshBalance();
+  }
+
+  private async refreshBalance() {
+    if (!this.account || !this.ui.bal) return;
+    try {
+      const b = await this.engine.balance(this.chainId, this.tin.address, this.account);
+      this.ui.bal.textContent = `Balance ${fmt(b, this.tin.decimals)}`;
+      this.ui.bal.dataset.raw = b.toString();
+    } catch { this.ui.bal.textContent = ''; }
+  }
+
+  private customMinRaw(): bigint | undefined {
+    const s = this.customMin.trim();
+    if (!s) return undefined;
+    try { return parseUnits(s, this.tout.decimals); } catch { return undefined; }
+  }
+
+  // ── actions ───────────────────────────────────────────────────────────────
+
+  private setChain(id: ChainId) {
+    if (id === this.chainId) return;
+    const inSym = this.tin.symbol;
+    const outSym = this.tout.symbol;
+    this.chainId = id;
+    this.quote = undefined;
+    this.setTokensFor(id, inSym, outSym);
+    this.status = null;
+    this.invalidate();
+  }
+
+  private flip() {
+    if (this.tout.address === 'ETH') return;
+    const a = this.tin;
+    // ETH cannot be the output: flipping ETH→X gives X→WETH.
+    this.tin = this.tout;
+    this.tout = a.address === 'ETH' ? this.outputs(this.chainId).find((t) => t.symbol === 'WETH') ?? a : a;
+    this.invalidate();
+  }
+
+  private async onReview() {
+    const amt = this.amountIn();
+    if (!amt || !this.provider || !this.account) return;
+    if (this.customMin.trim() && this.customMinRaw() === undefined) { this.setStatus('error', 'The minimum is not a number in ' + this.tout.symbol + '.'); return; }
+    this.busy = true;
+    this.setStatus('info', 'Building the swap on your node…');
+    try {
+      this.review = await this.engine.review({
+        chainId: this.chainId, tokenIn: this.tin.address, tokenOut: this.tout.address, amountIn: amt,
+        account: this.account, slippageBps: this.slippageBps, userMinOut: this.customMinRaw(),
+      });
+      this.status = null;
+    } catch (e) {
+      this.review = undefined;
+      this.status = { kind: 'error', text: explain(e) };
+    }
+    this.busy = false;
+    this.render();
+  }
+
+  private async onConfirm() {
+    const r = this.review;
+    const amt = this.amountIn();
+    if (!r || !amt || !this.provider || !this.account) return;
+    const p = this.provider;
+    const from = this.account;
+    this.busy = true;
+    try {
+      this.setStatus('info', `Switching your wallet to ${CHAIN_NAMES[this.chainId]}…`);
+      await switchChain(p, this.chainId);
+      for (const step of r.steps.filter((s) => s.kind !== 'swap')) {
+        this.setStatus('info', step.kind === 'wrap' ? 'Wrap ETH to WETH: confirm in your wallet…' : `Approve ${this.tin.symbol === 'ETH' ? 'WETH' : this.tin.symbol} for exactly this amount: confirm in your wallet…`);
+        await this.engine.send(p, from, step);
+      }
+      this.setStatus('info', 'Checking the swap once more on your node…');
+      const plan = await this.engine.finalSwap(r, {
+        chainId: this.chainId, tokenIn: this.tin.address, tokenOut: this.tout.address, amountIn: amt, account: from, slippageBps: this.slippageBps,
+      });
+      this.setStatus('info', `Swap: confirm in your wallet (minimum ${fmt(plan.minOut, this.tout.decimals)} ${this.tout.symbol})…`);
+      const hash = await this.engine.send(p, from, { kind: 'swap', chainId: plan.tx.chainId, to: plan.tx.to, data: plan.tx.data, value: plan.tx.value });
+      this.review = undefined;
+      this.status = { kind: 'ok', text: 'Swap confirmed.', link: `${EXPLORERS[this.chainId]}/tx/${hash}` };
+      void this.refreshBalance();
+    } catch (e) {
+      this.status = { kind: 'error', text: explain(e) };
+    }
+    this.busy = false;
+    this.render();
+  }
+
+  private setStatus(kind: 'info' | 'error' | 'ok', text: string) {
+    this.status = { kind, text };
+    this.renderState();
+  }
+
+  // ── render ────────────────────────────────────────────────────────────────
+
+  private render() {
+    const c = this.cfg;
+    const root = this.root;
+    root.replaceChildren();
+    root.append(h('style', {}, STYLES));
+    const card = h('div', { class: `card ${c.theme}`, part: 'card' });
+
+    const chainSel = h('select', { 'aria-label': 'Network', class: 'chain', onchange: (e) => this.setChain(Number((e.target as HTMLSelectElement).value) as ChainId) },
+      ...c.chains.map((id) => {
+        const o = h('option', { value: String(id) }, CHAIN_NAMES[id]);
+        if (id === this.chainId) o.selected = true;
+        return o;
+      }));
+    const walletBtn = this.account
+      ? h('button', { class: 'acct', title: this.hostProvider ? 'Wallet of this site' : 'Disconnect', onclick: () => { if (!this.hostProvider) this.disconnect(); } }, short(this.account))
+      : null;
+    card.append(h('div', { class: 'head' }, h('span', { class: 'title' }, 'Swap'), h('div', { class: 'head-r' }, chainSel, walletBtn)));
+
+    // Pay
+    const amountInput = h('input', {
+      class: 'amt', inputmode: 'decimal', placeholder: '0.0', 'aria-label': 'Amount to pay', autocomplete: 'off',
+      oninput: (e) => { this.amount = (e.target as HTMLInputElement).value.replace(',', '.'); this.review = undefined; this.renderState(); this.schedule(450); },
+    });
+    amountInput.value = this.amount;
+    const bal = h('button', { class: 'bal', title: 'Use full balance', onclick: () => {
+      const raw = this.ui.bal?.dataset.raw;
+      if (raw && this.tin.address !== 'ETH') { this.amount = formatUnits(BigInt(raw), this.tin.decimals); this.invalidate(); }
+    } });
+    this.ui.bal = bal;
+    card.append(h('div', { class: 'box' },
+      h('div', { class: 'lbl' }, h('span', {}, 'You pay'), bal),
+      h('div', { class: 'row' }, amountInput, this.tokenButton('in'))));
+
+    card.append(h('div', { class: 'flip-wrap' }, h('button', { class: 'flip', 'aria-label': 'Switch tokens', onclick: () => this.flip() }, '↓')));
+
+    const out = h('div', { class: 'out', 'aria-live': 'polite' });
+    this.ui.out = out;
+    card.append(h('div', { class: 'box' },
+      h('div', { class: 'lbl' }, h('span', {}, 'You receive')),
+      h('div', { class: 'row' }, out, this.tokenButton('out'))));
+
+    // Slippage and minimum
+    const presets = [10, 50, 100].map((b) => h('button', {
+      class: `chip${this.slippageBps === b ? ' on' : ''}`, onclick: () => { this.slippageBps = b; this.invalidate(); },
+    }, `${b / 100}%`));
+    const slipInput = h('input', {
+      class: 'slip', inputmode: 'decimal', 'aria-label': 'Slippage in percent',
+      onchange: (e) => {
+        const n = Number((e.target as HTMLInputElement).value);
+        if (Number.isFinite(n) && n >= 0 && n <= 50) { this.slippageBps = Math.round(n * 100); this.invalidate(); }
+      },
+    });
+    slipInput.value = String(this.slippageBps / 100);
+    const minInput = h('input', {
+      class: 'min', inputmode: 'decimal', placeholder: 'auto', 'aria-label': 'Your own minimum received',
+      onchange: (e) => { this.customMin = (e.target as HTMLInputElement).value.replace(',', '.'); this.invalidate(); },
+    });
+    minInput.value = this.customMin;
+    const details = h('div', { class: 'details' });
+    this.ui.details = details;
+    card.append(h('div', { class: 'settings' },
+      h('div', { class: 'srow' }, h('span', {}, 'Slippage'), h('div', { class: 'chips' }, ...presets, slipInput, h('span', { class: 'pct' }, '%'))),
+      h('div', { class: 'srow' }, h('span', {}, `Your minimum (${this.tout.symbol})`), minInput)),
+    details);
+
+    const status = h('div', { class: 'status', role: 'status' });
+    this.ui.status = status;
+    const cta = h('button', { class: 'cta' });
+    this.ui.cta = cta;
+    card.append(status, cta);
+
+    card.append(h('a', { class: 'foot', href: SITE, target: '_blank', rel: 'noopener' },
+      h('img', { src: LOGO_DATA_URI, alt: '', width: '18', height: '18' }),
+      h('span', {}, 'Powered by '), h('b', {}, 'BlazePhoenix')));
+
+    if (this.picker) card.append(this.pickerView(this.picker));
+    if (this.wallets) card.append(this.walletView(this.wallets));
+    root.append(card);
+    this.renderState();
+    void this.refreshBalance();
+  }
+
+  private tokenButton(side: 'in' | 'out') {
+    const t = side === 'in' ? this.tin : this.tout;
+    return h('button', { class: 'tok', onclick: () => { this.picker = side; this.render(); } }, t.symbol, h('span', { class: 'caret' }, '▾'));
+  }
+
+  private pickerView(side: 'in' | 'out') {
+    const listEl = h('div', { class: 'plist' });
+    const fill = (q: string) => {
+      const s = q.trim().toLowerCase();
+      const rows = (side === 'in' ? this.list(this.chainId) : this.outputs(this.chainId))
+        .filter((t) => !s || t.symbol.toLowerCase().includes(s) || t.name.toLowerCase().includes(s) || t.address.toLowerCase() === s);
+      listEl.replaceChildren(...rows.map((t) => h('button', {
+        class: 'prow', onclick: () => {
+          if (side === 'in') { this.tin = t; if (t.address === this.tout.address) this.tout = this.outputs(this.chainId).find((x) => x.address !== t.address)!; }
+          else { this.tout = t; if (t.address === this.tin.address) this.tin = this.list(this.chainId).find((x) => x.address !== t.address)!; }
+          this.picker = null;
+          this.invalidate();
+        },
+      }, h('b', {}, t.symbol), h('span', {}, t.listed ? t.name : `${t.name} · not on the list`))));
+      if (isAddress(q.trim()) && !rows.length) {
+        listEl.append(h('button', { class: 'prow imp', onclick: () => void this.importToken(q.trim(), side) }, h('b', {}, 'Use this address'), h('span', {}, 'Not on the list: check it is the token you mean.')));
+      }
+    };
+    const search = h('input', { class: 'search', placeholder: 'Symbol, name or 0x address', 'aria-label': 'Search tokens', oninput: (e) => fill((e.target as HTMLInputElement).value) });
+    fill('');
+    setTimeout(() => search.focus(), 0);
+    return h('div', { class: 'sheet', role: 'dialog', 'aria-label': 'Select a token' },
+      h('div', { class: 'head' }, h('span', { class: 'title' }, side === 'in' ? 'You pay' : 'You receive'), h('button', { class: 'x', 'aria-label': 'Close', onclick: () => { this.picker = null; this.render(); } }, '×')),
+      search, listEl);
+  }
+
+  private walletView(list: { name: string; icon?: string; provider: Eip1193Provider }[]) {
+    return h('div', { class: 'sheet', role: 'dialog', 'aria-label': 'Choose a wallet' },
+      h('div', { class: 'head' }, h('span', { class: 'title' }, 'Choose a wallet'), h('button', { class: 'x', 'aria-label': 'Close', onclick: () => { this.wallets = null; this.render(); } }, '×')),
+      h('div', { class: 'plist' }, ...list.map((w) => h('button', { class: 'prow', onclick: () => { this.wallets = null; this.render(); void this.useProvider(w.provider, true); } },
+        w.icon ? h('img', { src: w.icon, alt: '', width: '20', height: '20' }) : null, h('b', {}, w.name)))));
+  }
+
+  /** Repaint the parts that change with a quote, without rebuilding inputs (keeps focus). */
+  private renderState() {
+    const { out, details, status, cta } = this.ui;
+    if (!out) return;
+    const q = this.quote;
+    out.textContent = q ? fmt(q.amountOut, this.tout.decimals) : '0.0';
+    details.replaceChildren();
+    if (q) {
+      const est = minOutFor(q.amountOut, this.slippageBps, q.checks.ironFloor.ironFloor);
+      const signed = this.review?.plan.minOut;
+      const customMin = this.customMinRaw();
+      const minRow = signed !== undefined
+        ? [`Minimum received (signed)`, `${fmt(signed, this.tout.decimals)} ${this.tout.symbol}`]
+        : customMin !== undefined
+          ? [`Minimum received (yours)`, `${fmt(customMin, this.tout.decimals)} ${this.tout.symbol}`]
+          : [`Minimum received (est.)`, `${fmt(est, this.tout.decimals)} ${this.tout.symbol}`];
+      const amt = this.amountIn();
+      const rate = amt ? Number(formatUnits(q.amountOut, this.tout.decimals)) / Number(formatUnits(amt, this.tin.decimals)) : 0;
+      const impact = q.checks.priceImpact.bps / 100;
+      const src = q.deploymentSource === 'override' ? 'pinned by this site' : q.deploymentSource === 'remote' ? 'from the published manifest' : 'built-in';
+      const rows: [string, string | Node][] = [
+        ['Rate', `1 ${this.tin.symbol} ≈ ${rate.toPrecision(6).replace(/\.?0+$/, '')} ${this.tout.symbol}`],
+        ['Price impact', `${impact.toFixed(2)}%`],
+        [minRow[0], minRow[1]],
+        ['Route', `${q.checks.routeShape.hops} hop${q.checks.routeShape.hops === 1 ? '' : 's'} · protocol fee included`],
+        ['Router', h('a', { href: `${EXPLORERS[this.chainId]}/address/${q.router}`, target: '_blank', rel: 'noopener' }, `${short(q.router)} · v${q.version} · ${src}`)],
+      ];
+      if (this.review?.wrapFirst) rows.push(['Steps', 'wrap ETH → approve WETH → swap']);
+      else if (this.review?.plan.approval) rows.push(['Steps', `approve ${this.tin.symbol} (exact amount) → swap`]);
+      details.append(...rows.map(([k, v]) => h('div', { class: 'drow' }, h('span', {}, k), h('span', {}, v))));
+    }
+    status.replaceChildren();
+    status.className = `status ${this.status?.kind ?? ''}`;
+    if (this.status) {
+      status.append(this.status.text);
+      if (this.status.link) status.append(' ', h('a', { href: this.status.link, target: '_blank', rel: 'noopener' }, 'View transaction ↗'));
+    }
+    const amt = this.amountIn();
+    let label = 'Enter an amount';
+    let on: (() => void) | null = null;
+    if (!this.account) { label = this.hostProvider ? 'Connect the site\'s wallet' : 'Connect wallet'; on = () => void this.connect(); }
+    else if (this.busy) label = 'Working…';
+    else if (!amt) label = 'Enter an amount';
+    else if (!q) label = 'No quote yet';
+    else if (!this.review) { label = 'Review swap'; on = () => void this.onReview(); }
+    else { const n = this.review.steps.length; label = n > 1 ? `Confirm · ${n} transactions` : 'Confirm swap'; on = () => void this.onConfirm(); }
+    cta.textContent = label;
+    (cta as HTMLButtonElement).disabled = !on || this.busy;
+    cta.onclick = on;
+  }
+
+  destroy() {
+    clearTimeout(this.timer);
+    this.detach.forEach((d) => d());
+    this.root.replaceChildren();
+    this.host.removeAttribute('data-bzp-widget');
+  }
+}
