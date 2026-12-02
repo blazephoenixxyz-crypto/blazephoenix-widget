@@ -1,6 +1,6 @@
 // Token logos, resolved the same way as on blazephoenix.xyz (site src/components/TokenIcon.tsx):
 // native ETH mark, then SmolDapp token assets, Trust Wallet (checksummed path), Dexscreener,
-// and finally a monogram from the symbol. An <img> that fails moves to the next source.
+// and finally a monogram (a logo the site hosts, as for stocks, is tried first) from the symbol. An <img> that fails moves to the next source.
 
 import { getAddress } from 'viem';
 
@@ -28,8 +28,8 @@ export function monogram(symbol: string): string {
 }
 
 /** The logo element: an <img> walking the sources, a monogram when none loads. */
-export function tokenIcon(chainId: number, address: string, symbol: string, size = 22): HTMLElement {
-  const sources = logoSources(chainId, address);
+export function tokenIcon(chainId: number, address: string, symbol: string, size = 22, logo?: string): HTMLElement {
+  const sources = [...(logo ? [logo] : []), ...logoSources(chainId, address)];
   const mono = () => {
     const s = document.createElement('span');
     s.className = 'ticon mono';
@@ -46,6 +46,7 @@ export function tokenIcon(chainId: number, address: string, symbol: string, size
   img.width = img.height = size;
   img.referrerPolicy = 'no-referrer';
   img.decoding = 'async';
+  img.loading = 'lazy';
   img.onerror = () => {
     i += 1;
     if (i < sources.length) img.src = sources[i];

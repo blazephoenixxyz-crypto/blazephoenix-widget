@@ -13,13 +13,19 @@ import {
 import { Engine, explain, switchChain, type Review } from './engine.js';
 import { LOGO_DATA_URI } from './logo.js';
 import { tokenIcon } from './logos.js';
+import { alertsFor } from './alerts.js';
+import { searchDexscreener } from './dexscreener.js';
 import { TOKEN_LIST } from './tokens.js';
 import { STYLES } from './styles.js';
 import { discoverWallets, requestAccount } from './wallet.js';
 
 export const VERSION = '0.1.0';
 
-interface Tok { symbol: string; name: string; address: string; decimals: number; listed: boolean }
+interface Tok { symbol: string; name: string; address: string; decimals: number; listed: boolean; issuer?: 'cb' | 'rh'; logo?: string }
+
+const ISSUER = { cb: 'Issued by Coinbase', rh: 'Issued by Robinhood Assets (Jersey) Limited' } as const;
+/** Rows drawn before the user types; the search reaches the whole list. */
+const FIRST_ROWS = 150;
 
 type Child = Node | string | null | undefined | false;
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, string | boolean | ((e: Event) => void)> = {}, ...kids: Child[]): HTMLElementTagNameMap[K] {
@@ -76,6 +82,8 @@ export class SwapWidget {
   private busy = false;
   private status: { kind: 'info' | 'error' | 'ok'; text: string; link?: string } | null = null;
   private picker: 'in' | 'out' | null = null;
+  /** Ticked "I accept the price impact" for the current order (red band); any change clears it. */
+  private riskAccepted = false;
   private wallets: { name: string; icon?: string; provider: Eip1193Provider }[] | null = null;
   private extra = new Map<string, Tok>();
   private ui = {} as Record<string, HTMLElement>;
@@ -201,6 +209,7 @@ export class SwapWidget {
 
   private invalidate() {
     this.review = undefined;
+    this.riskAccepted = false;
     this.render();
     this.schedule(350);
   }
@@ -356,7 +365,7 @@ export class SwapWidget {
     // Pay
     const amountInput = h('input', {
       class: 'amt', inputmode: 'decimal', placeholder: '0.0', 'aria-label': 'Amount to pay', autocomplete: 'off',
-      oninput: (e) => { this.amount = (e.target as HTMLInputElement).value.replace(',', '.'); this.review = undefined; this.renderState(); this.schedule(450); },
+      oninput: (e) => { this.amount = (e.target as HTMLInputElement).value.replace(',', '.'); this.review = undefined; this.riskAccepted = false; this.renderState(); this.schedule(450); },
     });
     amountInput.value = this.amount;
     const bal = h('button', { class: 'bal', title: 'Use full balance', onclick: () => {
@@ -402,11 +411,13 @@ export class SwapWidget {
       h('div', { class: 'srow' }, h('span', {}, `Your minimum (${this.tout.symbol})`), minInput)),
     details);
 
+    const alerts = h('div', { class: 'alerts', 'aria-live': 'polite' });
+    this.ui.alerts = alerts;
     const status = h('div', { class: 'status', role: 'status' });
     this.ui.status = status;
     const cta = h('button', { class: 'cta' });
     this.ui.cta = cta;
-    card.append(status, cta);
+    card.append(alerts, status, cta);
 
     card.append(h('a', { class: 'foot', href: SITE, target: '_blank', rel: 'noopener' },
       h('img', { src: LOGO_DATA_URI, alt: '', width: '18', height: '18' }),
@@ -421,33 +432,59 @@ export class SwapWidget {
 
   private tokenButton(side: 'in' | 'out') {
     const t = side === 'in' ? this.tin : this.tout;
-    return h('button', { class: 'tok', onclick: () => { this.picker = side; this.render(); } }, tokenIcon(this.chainId, t.address, t.symbol), t.symbol, h('span', { class: 'caret' }, '▾'));
+    return h('button', { class: 'tok', onclick: () => { this.picker = side; this.render(); } }, tokenIcon(this.chainId, t.address, t.symbol, 22, t.logo), t.symbol, h('span', { class: 'caret' }, '▾'));
   }
 
   private pickerView(side: 'in' | 'out') {
     const listEl = h('div', { class: 'plist' });
+    const dexEl = h('div', { class: 'plist dex' });
+    let dexTimer: ReturnType<typeof setTimeout> | undefined;
+    let dexAbort: AbortController | undefined;
+    const choose = (t: Tok) => {
+      if (side === 'in') { this.tin = t; if (t.address === this.tout.address) this.tout = this.outputs(this.chainId).find((x) => x.address !== t.address)!; }
+      else { this.tout = t; if (t.address === this.tin.address) this.tin = this.list(this.chainId).find((x) => x.address !== t.address)!; }
+      this.picker = null;
+      this.invalidate();
+    };
     const fill = (q: string) => {
       const s = q.trim().toLowerCase();
-      const rows = (side === 'in' ? this.list(this.chainId) : this.outputs(this.chainId))
-        .filter((t) => !s || t.symbol.toLowerCase().includes(s) || t.name.toLowerCase().includes(s) || t.address.toLowerCase() === s);
-      listEl.replaceChildren(...rows.map((t) => h('button', {
-        class: 'prow', onclick: () => {
-          if (side === 'in') { this.tin = t; if (t.address === this.tout.address) this.tout = this.outputs(this.chainId).find((x) => x.address !== t.address)!; }
-          else { this.tout = t; if (t.address === this.tin.address) this.tin = this.list(this.chainId).find((x) => x.address !== t.address)!; }
-          this.picker = null;
-          this.invalidate();
-        },
-      }, tokenIcon(this.chainId, t.address, t.symbol, 28), h('div', { class: 'pname' }, h('b', {}, t.symbol), h('span', {}, t.listed ? t.name : `${t.name} · not on the list`)))));
+      const all = side === 'in' ? this.list(this.chainId) : this.outputs(this.chainId);
+      const rows = all.filter((t) => !s || t.symbol.toLowerCase().includes(s) || t.name.toLowerCase().includes(s) || t.address.toLowerCase() === s
+        || (!!t.issuer && ISSUER[t.issuer].toLowerCase().includes(s)) || (s === 'stock' && !!t.issuer));
+      const shown = s ? rows : rows.slice(0, FIRST_ROWS);
+      listEl.replaceChildren(...shown.map((t) => h('button', { class: `prow${t.issuer ? ' stock' : ''}`, onclick: () => choose(t) },
+        tokenIcon(this.chainId, t.address, t.symbol, 28, t.logo),
+        h('div', { class: 'pname' },
+          h('b', {}, t.symbol, t.issuer ? h('i', { class: 'badge' }, 'Stock') : null),
+          h('span', {}, t.listed ? t.name : `${t.name} · not on the list`),
+          t.issuer ? h('em', { class: 'issuer' }, ISSUER[t.issuer]) : null))));
+      if (!s && rows.length > shown.length) listEl.append(h('div', { class: 'pmore' }, `${rows.length - shown.length} more: type to search (try "stock").`));
       if (isAddress(q.trim()) && !rows.length) {
         listEl.append(h('button', { class: 'prow imp', onclick: () => void this.importToken(q.trim(), side) }, h('b', {}, 'Use this address'), h('span', {}, 'Not on the list: check it is the token you mean.')));
       }
+      // Dexscreener: only for names the list does not carry, after the user stops typing.
+      clearTimeout(dexTimer);
+      dexAbort?.abort();
+      dexEl.replaceChildren();
+      if (s.length < 2 || isAddress(q.trim())) return;
+      dexTimer = setTimeout(() => {
+        dexAbort = new AbortController();
+        const known = new Set(all.map((t) => t.address.toLowerCase()));
+        searchDexscreener(this.chainId, s, dexAbort.signal).then((hits) => {
+          const fresh = hits.filter((x) => !known.has(x.address.toLowerCase()));
+          if (!fresh.length) return;
+          dexEl.replaceChildren(h('div', { class: 'phead' }, 'On Dexscreener · not on our list'), ...fresh.map((x) => h('button', { class: 'prow', onclick: () => void this.importToken(x.address, side) },
+            tokenIcon(this.chainId, x.address, x.symbol, 28),
+            h('div', { class: 'pname' }, h('b', {}, x.symbol), h('span', {}, `${x.name} · liquidity $${Math.round(x.liquidityUsd).toLocaleString('en-US')}`), h('span', { class: 'addr' }, short(x.address))))));
+        }).catch(() => { /* search is optional; the list still works */ });
+      }, 350);
     };
-    const search = h('input', { class: 'search', placeholder: 'Symbol, name or 0x address', 'aria-label': 'Search tokens', oninput: (e) => fill((e.target as HTMLInputElement).value) });
+    const search = h('input', { class: 'search', placeholder: 'Symbol, name, "stock" or 0x address', 'aria-label': 'Search tokens', oninput: (e) => fill((e.target as HTMLInputElement).value) });
     fill('');
     setTimeout(() => search.focus(), 0);
     return h('div', { class: 'sheet', role: 'dialog', 'aria-label': 'Select a token' },
-      h('div', { class: 'head' }, h('span', { class: 'title' }, side === 'in' ? 'You pay' : 'You receive'), h('button', { class: 'x', 'aria-label': 'Close', onclick: () => { this.picker = null; this.render(); } }, '×')),
-      search, listEl);
+      h('div', { class: 'head' }, h('span', { class: 'title' }, side === 'in' ? 'You pay' : 'You receive'), h('button', { class: 'x', 'aria-label': 'Close', onclick: () => { clearTimeout(dexTimer); dexAbort?.abort(); this.picker = null; this.render(); } }, '×')),
+      search, h('div', { class: 'pscroll' }, listEl, dexEl));
   }
 
   private walletView(list: { name: string; icon?: string; provider: Eip1193Provider }[]) {
@@ -486,10 +523,24 @@ export class SwapWidget {
         ['Route', `${q.checks.routeShape.hops} hop${q.checks.routeShape.hops === 1 ? '' : 's'} · protocol fee included`],
         ['Router', h('a', { href: `${EXPLORERS[this.chainId]}/address/${q.router}`, target: '_blank', rel: 'noopener' }, `${short(q.router)} · v${q.version} · ${src}`)],
       ];
+      for (const t of [this.tin, this.tout]) if (t.issuer) rows.push([`${t.symbol} issuer`, h('span', { class: 'issuer' }, ISSUER[t.issuer])]);
       if (this.review?.wrapFirst) rows.push(['Steps', 'wrap ETH → approve WETH → swap']);
       else if (this.review?.plan.approval) rows.push(['Steps', `approve ${this.tin.symbol} (exact amount) → swap`]);
       details.append(...rows.map(([k, v]) => h('div', { class: 'drow' }, h('span', {}, k), h('span', {}, v))));
     }
+    const { alerts: list, needsAccept } = q
+      ? alertsFor({
+        impactBps: q.checks.priceImpact.bps,
+        usdIn: this.usdIn,
+        unlisted: [this.tin, this.tout].filter((t) => !t.listed).map((t) => ({ symbol: t.symbol, link: `${EXPLORERS[this.chainId]}/token/${t.address}` })),
+      })
+      : { alerts: [], needsAccept: false };
+    this.ui.alerts.replaceChildren(...list.map((a) => h('div', { class: `alert ${a.level}`, role: a.level === 'danger' ? 'alert' : 'note' },
+      h('b', {}, `⚠ ${a.title}`), h('p', {}, a.text),
+      a.link ? h('a', { href: a.link, target: '_blank', rel: 'noopener' }, 'Check the address ↗') : null,
+      a.level === 'danger' ? h('label', { class: 'accept' },
+        h('input', { type: 'checkbox', checked: this.riskAccepted, onchange: (e) => { this.riskAccepted = (e.target as HTMLInputElement).checked; this.renderState(); } }),
+        'I understand this pool\'s liquidity is thin and I accept the price impact of my order.') : null)));
     status.replaceChildren();
     status.className = `status ${this.status?.kind ?? ''}`;
     if (this.status) {
@@ -503,6 +554,7 @@ export class SwapWidget {
     else if (this.busy) label = 'Working…';
     else if (!amt) label = 'Enter an amount';
     else if (!q) label = 'No quote yet';
+    else if (needsAccept && !this.riskAccepted) label = 'Accept the price impact to continue';
     else if (!this.review) { label = 'Review swap'; on = () => void this.onReview(); }
     else { const n = this.review.steps.length; label = n > 1 ? `Confirm · ${n} transactions` : 'Confirm swap'; on = () => void this.onConfirm(); }
     cta.textContent = label;

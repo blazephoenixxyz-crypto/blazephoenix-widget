@@ -120,15 +120,21 @@ The card shows which Router it uses, with its version and source: pinned by this
 
 ## Tokens
 
-The picker lists the curated tokens of the BlazePhoenix app for each network (`src/tokens.ts`; regenerate it with `npx tsx scripts/sync-tokens.ts <site checkout>`). Any other token can be added by pasting its address. Its symbol, name and decimals are then read on-chain, and the token is marked as not on the list. Integrators can add their own with the `tokens` option.
+The picker carries the same lists as the BlazePhoenix app, in the same order (`src/tokens.ts`; regenerate it with `npx tsx scripts/sync-tokens.ts <site checkout>`): the curated tokens of each network, the tokenized stocks of the issuers' registries, and the tokens already traded through the Router. Stocks are matched by address, never by ticker, and are marked *Issued by Coinbase* on Base and *Issued by Robinhood Assets (Jersey) Limited* on Robinhood Chain. Typing "stock" lists them.
+
+A name that is not on the list is also looked up on Dexscreener, keeping only pools with at least $50k of liquidity and $50k of 24h volume. Any other token can be added by pasting its address. Either way, the symbol, name and decimals are read on-chain, and the token is marked as not on the list. Integrators can add their own with the `tokens` option.
+
+## Alerts
+
+The bands are the same as in the BlazePhoenix app. From 5 % price impact, an amber warning shows the estimated loss in USD. From 15 %, a red panel appears, and the swap cannot be reviewed until the user ticks that they accept the impact. Any change to the order clears the tick. A token that is not on the list gets its own warning, with a link to its page on the explorer.
 
 ## Content Security Policy
 
 If your site sets a CSP, allow:
 
 - `script-src https://blazephoenix.xyz`, for the script tag;
-- `connect-src https://blazephoenix.xyz` (manifest) plus your RPC endpoints, or the public endpoints listed in `src/config.ts`;
-- `img-src data: https://raw.githubusercontent.com https://dd.dexscreener.com`, for the inline logo, wallet icons and token logos (a token whose logo cannot load shows a monogram);
+- `connect-src https://blazephoenix.xyz https://api.dexscreener.com` (manifest; token search for names not on the list) plus your RPC endpoints, or the public endpoints listed in `src/config.ts`;
+- `img-src data: https://blazephoenix.xyz https://raw.githubusercontent.com https://dd.dexscreener.com`, for the inline logo, wallet icons and token logos (a token whose logo cannot load shows a monogram);
 - `frame-src https://blazephoenix.xyz`, for the iframe.
 
 ## Build from source
