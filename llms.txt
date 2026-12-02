@@ -1,0 +1,37 @@
+# BlazePhoenix swap widget
+
+> Embeddable swap card for BlazePhoenix, an on-chain DEX aggregator on Base, Ethereum, Optimism, Arbitrum and Robinhood Chain. One script tag (or an iframe) puts it on any page. Quotes run on the host's RPC, the contract addresses come from the published deployment manifest, and the user signs with their own wallet. No API key and no BlazePhoenix backend in the swap path. MIT licensed, package `@blazephoenix/swap-widget`, built on `@blazephoenix/sdk` and viem.
+
+## Use it
+
+- Script tag: `<script src="https://blazephoenix.xyz/widget.js" data-chain="base" async></script>`. The card mounts right after the tag, or into `data-target="#selector"`.
+- iframe: `https://blazephoenix.xyz/embed/swap/?chain=base&in=ETH&out=USDC`, RPC endpoints in the fragment (`#rpc-8453=…`). Inside an iframe only the visitor's own browser wallet can be used.
+- JavaScript: `BlazePhoenixWidget.mount('#swap', { chain, provider, rpc, contracts, slippageBps })` with `data-manual` on the script tag; `widget.setProvider(p)` hands over the host's EIP-1193 wallet; `widget.destroy()` removes it.
+- Attributes: `data-chain`, `data-chains`, `data-in`, `data-out`, `data-amount`, `data-slippage`, `data-theme`, `data-rpc`, `data-rpc-<chainId>`, `data-rpc-fallback`, `data-router-<chainId>`, `data-quoter-<chainId>`, `data-version-<chainId>`, `data-manifest`, `data-target`, `data-manual`. Full table in README.md.
+
+## What it does
+
+- Quote: the SDK reads the Quoter on the host's RPC (public nodes when none is set). The user sees the rate, price impact, route hops, the Router address and version, and the minimum received before signing; the minimum can be set by hand.
+- Swap: ERC-20 input approves the exact amount, then swaps. On 1.x deployments ETH as input is wrapped to WETH first, and swaps towards ether deliver WETH. Right before sending, the swap is rebuilt and dry-run from the payer's address; if the dry-run fails or the minimum would drop below the reviewed one, nothing is sent.
+- Builder code: on Base the SDK appends the BlazePhoenix ERC-8021 builder code to the swap calldata.
+- Tokens: curated tokens per network, tokenized stocks from the issuers' registries (marked "Issued by Coinbase" on Base, "Issued by Robinhood Assets (Jersey) Limited" on Robinhood Chain, matched by address), tokens already traded through the Router, a Dexscreener search for names not on the list (pools with at least $50k liquidity and $50k 24h volume), and any pasted address. Typing "stock" lists the stocks.
+- Alerts: amber from 5 % price impact with the estimated loss in USD; red from 15 %, and the swap cannot be reviewed until the user ticks that they accept the impact. A token that is not on the list gets a warning with its explorer link.
+- Third-party signals (labelled "Third-party data source", never block a swap, never change the quote): Proof of Stock checks a stock's address against the issuer's list ("Issued by Coinbase · ✓ Verified by Proof of Stock"; a look-alike gets a warning with the listed address; not on the list does not mean fake). StockGuard gives a read-only NAV reference and the gap to the swap price, no advice; it answers cross-origin requests from blazephoenix.xyz only.
+
+## Files
+
+- [README.md](README.md): attributes, JavaScript API, iframe, addresses, steps, tokens, alerts, third-party signals, CSP, build.
+- [src/widget.ts](src/widget.ts): the card (plain DOM in a Shadow Root).
+- [src/engine.ts](src/engine.ts): quote, review and send through the SDK.
+- [src/config.ts](src/config.ts): options, networks, public RPC endpoints.
+- [src/alerts.ts](src/alerts.ts): impact bands and unlisted-token warnings.
+- [src/partners.ts](src/partners.ts): Proof of Stock and StockGuard rows.
+- [src/dexscreener.ts](src/dexscreener.ts): token search with the liquidity and volume gates.
+- [src/tokens.ts](src/tokens.ts): generated token list (`scripts/sync-tokens.ts`).
+- [test/](test/): `npm run check` runs typecheck, build and tests.
+
+## Related
+
+- Site and docs: https://blazephoenix.xyz/developers/
+- SDK: https://www.npmjs.com/package/@blazephoenix/sdk
+- Site llms.txt: https://blazephoenix.xyz/llms.txt

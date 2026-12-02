@@ -116,6 +116,7 @@ The card shows which Router it uses, with its version and source: pinned by this
 - **Quote.** The SDK reads the BlazePhoenix Quoter on your node. The card shows the rate, the price impact, the route hops and the minimum received.
 - **Minimum received.** The default minimum comes from your slippage setting. Users can type their own. The SDK refuses a minimum below what the quote allows at that slippage, and one above what the swap can deliver. The value shown as *signed* is the one in the transaction.
 - **Review, then send.** Before each transaction the widget checks that the wallet is on the right network. Approvals are for the exact amount. Right before the swap is sent, it is rebuilt and dry-run from the payer's address. If the dry-run fails, or the minimum would drop below the reviewed one, nothing is sent.
+- **Builder code.** On Base, the SDK appends the BlazePhoenix builder code (ERC-8021 data suffix) to the swap calldata, so the swap is attributed to BlazePhoenix. It changes nothing in what the Router executes.
 - **Native ether.** On 1.x deployments the Router takes ERC-20 tokens only. Paying with ETH therefore adds a first transaction that wraps it to WETH. Swaps towards ether deliver WETH, so WETH, not ETH, is offered as the output.
 
 ## Tokens
