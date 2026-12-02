@@ -79,6 +79,13 @@ export class Engine {
     return this.bp.quote({ chain: chainId, tokenIn, tokenOut, amountIn });
   }
 
+  /** USD value of `amount` (SDK usdValue: routed into USDC, or USDG on Robinhood Chain, impact
+   *  included); null when not measured. */
+  async usd(chainId: ChainId, token: string, amount: bigint): Promise<string | null> {
+    const v = await this.bp.usdValue({ chain: chainId, token, amountIn: amount });
+    return v.usdValue === null ? null : v.usd;
+  }
+
   async tokenInfo(chainId: ChainId, address: string) {
     return this.bp.tokenInfo(chainId, address);
   }

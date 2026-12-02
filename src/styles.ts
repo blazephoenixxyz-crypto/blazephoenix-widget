@@ -15,6 +15,7 @@ input{font:inherit;color:inherit}
 .acct{background:var(--well);border:1px solid var(--line);border-radius:10px;padding:6px 8px;font-size:12px;font-family:ui-monospace,monospace}
 .box{background:var(--well);border:1px solid var(--line);border-radius:14px;padding:12px}
 .lbl{display:flex;justify-content:space-between;color:var(--mut);font-size:12px;margin-bottom:6px}
+.usd{color:var(--mut);font-size:12px;min-height:16px;margin-top:4px}
 .bal{background:none;border:0;padding:0;color:var(--mut);font-size:12px}
 .bal:hover{color:var(--acc)}
 .row{display:flex;align-items:center;gap:8px}

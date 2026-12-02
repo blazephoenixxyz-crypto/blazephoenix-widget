@@ -42,6 +42,14 @@ export function fmt(v: bigint, decimals: number): string {
   return `0.${f.slice(0, lead + 6)}`.replace(/\.?0+$/, '') || '0';
 }
 
+/** "≈ $1,234.56" from the SDK's usd string (dollar units); '' when not measured, never "$0". */
+export function fmtUsd(usd: string | null | undefined): string {
+  const v = usd ? Number(usd) : NaN;
+  if (!(v > 0)) return '';
+  if (v < 0.01) return '≈ < $0.01';
+  return `≈ $${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 export class SwapWidget {
@@ -56,6 +64,8 @@ export class SwapWidget {
   private slippageBps: number;
   private customMin = '';
   private quote?: Quote;
+  private usdIn: string | null = null;
+  private usdOut: string | null = null;
   private review?: Review;
   private seq = 0;
   private timer?: ReturnType<typeof setTimeout>;
@@ -202,6 +212,7 @@ export class SwapWidget {
   private async refresh() {
     const n = ++this.seq;
     const amt = this.amountIn();
+    this.usdIn = this.usdOut = null;
     if (!amt) { this.quote = undefined; this.renderState(); return; }
     this.ui.out && (this.ui.out.textContent = '…');
     try {
@@ -209,6 +220,7 @@ export class SwapWidget {
       if (n !== this.seq) return;
       this.quote = q;
       if (this.status?.kind === 'error') this.status = null;
+      void this.refreshUsd(n, amt, q.amountOut);
     } catch (e) {
       if (n !== this.seq) return;
       this.quote = undefined;
@@ -216,6 +228,16 @@ export class SwapWidget {
     }
     this.renderState();
     void this.refreshBalance();
+  }
+
+  /** Both sides in USD, measured on-chain on the integrator's RPC (SDK usdValue); a failed read shows nothing. */
+  private async refreshUsd(n: number, amt: bigint, out: bigint) {
+    const usd = (t: Tok, v: bigint) => this.engine.usd(this.chainId, t.address, v).catch(() => null);
+    const [a, b] = await Promise.all([usd(this.tin, amt), usd(this.tout, out)]);
+    if (n !== this.seq) return;
+    this.usdIn = a;
+    this.usdOut = b;
+    this.renderState();
   }
 
   private async refreshBalance() {
@@ -343,7 +365,8 @@ export class SwapWidget {
     this.ui.bal = bal;
     card.append(h('div', { class: 'box' },
       h('div', { class: 'lbl' }, h('span', {}, 'You pay'), bal),
-      h('div', { class: 'row' }, amountInput, this.tokenButton('in'))));
+      h('div', { class: 'row' }, amountInput, this.tokenButton('in')),
+      (this.ui.usdIn = h('div', { class: 'usd' }))));
 
     card.append(h('div', { class: 'flip-wrap' }, h('button', { class: 'flip', 'aria-label': 'Switch tokens', onclick: () => this.flip() }, '↓')));
 
@@ -351,7 +374,8 @@ export class SwapWidget {
     this.ui.out = out;
     card.append(h('div', { class: 'box' },
       h('div', { class: 'lbl' }, h('span', {}, 'You receive')),
-      h('div', { class: 'row' }, out, this.tokenButton('out'))));
+      h('div', { class: 'row' }, out, this.tokenButton('out')),
+      (this.ui.usdOut = h('div', { class: 'usd' }))));
 
     // Slippage and minimum
     const presets = [10, 50, 100].map((b) => h('button', {
@@ -438,6 +462,8 @@ export class SwapWidget {
     if (!out) return;
     const q = this.quote;
     out.textContent = q ? fmt(q.amountOut, this.tout.decimals) : '0.0';
+    this.ui.usdIn.textContent = q ? fmtUsd(this.usdIn) : '';
+    this.ui.usdOut.textContent = q ? fmtUsd(this.usdOut) : '';
     details.replaceChildren();
     if (q) {
       const est = minOutFor(q.amountOut, this.slippageBps, q.checks.ironFloor.ironFloor);
