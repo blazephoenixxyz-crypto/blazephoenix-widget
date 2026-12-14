@@ -1,7 +1,7 @@
 {
   "name": "@blazephoenix/swap-widget",
   "version": "0.1.0",
-  "description": "Embeddable BlazePhoenix swap widget: one script tag, your RPC per network, contract addresses from the published deployment manifest, your wallet or the host site's.",
+  "description": "Embeddable BlazePhoenix swap widget: one script tag, your RPC per network, contract addresses pinned in the SDK release, your wallet or the host site's.",
   "license": "MIT",
   "type": "module",
   "repository": {

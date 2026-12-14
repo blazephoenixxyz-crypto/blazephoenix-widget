@@ -10,7 +10,7 @@
 //  as the output.
 // =============================================================================
 
-import { BlazePhoenix, BlazeError, buildWrapTx, featuresOf, type Quote, type SwapPlan } from '@blazephoenix/sdk';
+import { BlazePhoenix, BlazeError, EMBEDDED_DEPLOYMENTS, buildWrapTx, featuresOf, type Quote, type SwapPlan } from '@blazephoenix/sdk';
 import { assertWalletChain, sdkOptions, type Address, type ChainId, type Eip1193Provider, type ResolvedConfig } from './config.js';
 
 export interface TxStep {
@@ -63,6 +63,22 @@ export function explain(e: unknown): string {
   }
 }
 
+type Deployment = Awaited<ReturnType<BlazePhoenix['resolveDeployment']>>;
+const CONTRACT_KEYS = ['core', 'hub', 'solver', 'router', 'quoter'] as const;
+
+/**
+ * The deployment a swap may use: the integrator's own pins (source 'override', never read from
+ * the hosted page's URL), or a set equal, address by address, to the one pinned in the SDK this
+ * widget ships with for that version and chain. Anything else is refused.
+ */
+export function pinnedDeployment(dep: Deployment): Deployment {
+  if (dep.source === 'override') return dep;
+  const pin = EMBEDDED_DEPLOYMENTS.versions.find((v) => v.version === dep.version)?.chains[dep.chainId];
+  const same = !!pin && CONTRACT_KEYS.every((k) => pin[k].toLowerCase() === dep.contracts[k].toLowerCase());
+  if (!same) throw new Error(`The contracts for chain ${dep.chainId} (v${dep.version}) are not the ones built into this widget, so it will not use them.`);
+  return dep;
+}
+
 export class Engine {
   readonly bp: BlazePhoenix;
 
@@ -70,12 +86,13 @@ export class Engine {
     this.bp = new BlazePhoenix(sdkOptions(cfg));
   }
 
-  /** Which deployment a chain uses right now: manifest + pins, no RPC. */
-  deployment(chainId: ChainId) {
-    return this.bp.resolveDeployment({ chain: chainId });
+  /** Which deployment a chain uses right now (SDK pins or the integrator's), no RPC. */
+  async deployment(chainId: ChainId) {
+    return pinnedDeployment(await this.bp.resolveDeployment({ chain: chainId }));
   }
 
-  quote(chainId: ChainId, tokenIn: string, tokenOut: string, amountIn: bigint): Promise<Quote> {
+  async quote(chainId: ChainId, tokenIn: string, tokenOut: string, amountIn: bigint): Promise<Quote> {
+    await this.deployment(chainId);
     return this.bp.quote({ chain: chainId, tokenIn, tokenOut, amountIn });
   }
 

@@ -112,10 +112,9 @@ test('a node set by the hosted page link is marked as chosen by the link; the in
   }
 });
 
-test('manifest: on by default with remote versions; off with data-manifest="off"', () => {
+test('manifest: on by default; off with data-manifest="off"', () => {
   const on = sdkOptions(resolveOptions());
   assert.equal(on.registry.mode, 'auto');
-  assert.equal(on.registry.remoteVersions, true);
   assert.equal(on.verifyRemoteDeployments, true);
   assert.equal(on.registry.url, 'https://blazephoenix.xyz/api/deployments');
   assert.equal(sdkOptions(resolveOptions(optionsFromAttributes({ 'data-manifest': 'off' }))).registry.mode, 'embedded');

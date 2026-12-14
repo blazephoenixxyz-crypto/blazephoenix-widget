@@ -10,9 +10,10 @@
 //     the card can make the visitor accept that node before any review.
 //   • Without an endpoint of yours, a chain reads public nodes only. The widget
 //     ships no API keys.
-//   • Contract addresses come from the deployment manifest BlazePhoenix
-//     publishes (the same registry as the SDK and the MCP server). Addresses
-//     you pin win over the manifest, chain by chain.
+//   • Contract addresses are the ones pinned in the @blazephoenix/sdk release this
+//     widget ships with. The deployment manifest BlazePhoenix publishes is an
+//     unsigned document: it can neither move a pinned address nor add a version
+//     the SDK does not pin. Addresses you pin win, chain by chain.
 //   • Pins are accepted from the host page only (script attributes or the
 //     JavaScript API), never from the URL of the hosted iframe page.
 // =============================================================================
@@ -376,7 +377,7 @@ export function linkNodeFor(cfg: ResolvedConfig, chainId: ChainId): string | und
   return [...new Set(urls.map((u) => new URL(u).host))].join(', ');
 }
 
-/** The SDK client options for a resolved config: reads on these nodes, addresses from the manifest. */
+/** The SDK client options for a resolved config: reads on these nodes, addresses pinned in the SDK. */
 export function sdkOptions(cfg: ResolvedConfig) {
   const rpc: Record<string, string[]> = {};
   for (const id of CHAIN_IDS) rpc[String(id)] = cfg.rpcs[id];
@@ -388,10 +389,11 @@ export function sdkOptions(cfg: ResolvedConfig) {
     registry: {
       mode: cfg.manifest ? ('auto' as const) : ('embedded' as const),
       url: MANIFEST_URL,
-      // The manifest is what makes a new deployment (2.0.0) reach the widget without a new
-      // release. Every set that only the manifest supplies is still checked on the reading
-      // node before first use (verifyRemoteDeployments).
-      remoteVersions: true,
+      // Only versions whose Router and Quoter the SDK pins are used. A version that only the
+      // manifest supplies (an unsigned JSON) would let whoever can write it choose the
+      // contracts every embedded widget approves and swaps through, so a new deployment
+      // reaches the widget with a new SDK and widget release.
+      remoteVersions: false,
     },
     verifyRemoteDeployments: true,
     slippageBps: cfg.slippageBps,

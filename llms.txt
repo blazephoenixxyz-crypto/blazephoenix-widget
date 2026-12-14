@@ -1,6 +1,6 @@
 # BlazePhoenix swap widget
 
-> Embeddable swap card for BlazePhoenix, an on-chain DEX aggregator on Base, Ethereum, Optimism, Arbitrum and Robinhood Chain. One script tag (or an iframe) puts it on any page. Quotes run on the host's RPC, the contract addresses come from the published deployment manifest, and the user signs with their own wallet. No API key and no BlazePhoenix backend in the swap path. MIT licensed, package `@blazephoenix/swap-widget`, built on `@blazephoenix/sdk` and viem.
+> Embeddable swap card for BlazePhoenix, an on-chain DEX aggregator on Base, Ethereum, Optimism, Arbitrum and Robinhood Chain. One script tag (or an iframe) puts it on any page. Quotes run on the host's RPC, the contract addresses are the ones pinned in the SDK release (the published manifest cannot change them), and the user signs with their own wallet. No API key and no BlazePhoenix backend in the swap path. MIT licensed, package `@blazephoenix/swap-widget`, built on `@blazephoenix/sdk` and viem.
 
 ## Use it
 
