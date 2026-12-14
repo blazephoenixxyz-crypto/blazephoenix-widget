@@ -7,7 +7,7 @@
 import { formatUnits, parseUnits } from 'viem';
 import { minOutFor, thirdPartySignals, type Quote, type ThirdPartySignals } from '@blazephoenix/sdk';
 import {
-  CHAIN_NAMES, EXPLORERS, SITE, resolveOptions, isAddress, linkNodeFor,
+  CHAIN_NAMES, DEFAULT_SLIPPAGE_BPS, EXPLORERS, SITE, resolveOptions, isAddress, linkNodeFor, slippageFromPercent,
   type Address, type ChainId, type Eip1193Provider, type ResolvedConfig, type WidgetOptions,
 } from './config.js';
 import { Engine, explain, switchChain, type Review } from './engine.js';
@@ -412,8 +412,8 @@ export class SwapWidget {
     const slipInput = h('input', {
       class: 'slip', inputmode: 'decimal', 'aria-label': 'Slippage in percent',
       onchange: (e) => {
-        const n = Number((e.target as HTMLInputElement).value);
-        if (Number.isFinite(n) && n >= 0 && n <= 50) { this.slippageBps = Math.round(n * 100); this.invalidate(); }
+        const b = slippageFromPercent((e.target as HTMLInputElement).value);
+        if (b !== undefined) { this.slippageBps = b; this.invalidate(); }
       },
     });
     slipInput.value = String(this.slippageBps / 100);
@@ -563,6 +563,9 @@ export class SwapWidget {
         usdIn: this.usdIn,
         unlisted: [this.tin, this.tout].filter((t) => !t.listed).map((t) => ({ symbol: t.symbol, link: `${EXPLORERS[this.chainId]}/token/${t.address}`, decimals: t.decimals })),
         linkNode: linkNodeFor(this.cfg, this.chainId),
+        slippageBps: this.slippageBps,
+        defaultSlippageBps: DEFAULT_SLIPPAGE_BPS,
+        slippageFromLink: this.cfg.slippageFromLink && this.slippageBps === this.cfg.slippageBps,
       }).alerts
       : [];
     if (q) for (const t of [this.tin, this.tout]) {

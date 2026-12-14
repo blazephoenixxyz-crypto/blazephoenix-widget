@@ -31,6 +31,11 @@ export interface AlertInput {
   unlisted: { symbol: string; link: string; decimals: number }[];
   /** Hosts of the node(s) the link that opened the hosted page chose for this chain. */
   linkNode?: string;
+  /** Slippage of the order and the default it is compared with (both in bps). */
+  slippageBps?: number;
+  defaultSlippageBps?: number;
+  /** The slippage was set by the link that opened the hosted page. */
+  slippageFromLink?: boolean;
 }
 
 /** The blocking warnings not yet accepted; the swap cannot be reviewed while any is left. */
@@ -44,7 +49,7 @@ export function impactCostUsd(usdIn: string | null, impactBps: number): number |
   return Number.isFinite(v) && v > 0 ? (v * Math.max(0, impactBps)) / 10_000 : null;
 }
 
-export function alertsFor({ impactBps, usdIn, unlisted, linkNode }: AlertInput): { alerts: Alert[]; needsAccept: boolean } {
+export function alertsFor({ impactBps, usdIn, unlisted, linkNode, slippageBps, defaultSlippageBps, slippageFromLink }: AlertInput): { alerts: Alert[]; needsAccept: boolean } {
   const alerts: Alert[] = [];
   const cost = impactCostUsd(usdIn, impactBps);
   const loss = `${cost === null ? '' : `−$${cost.toLocaleString('en-US', { maximumFractionDigits: 2 })} · `}−${(Math.max(0, impactBps) / 100).toFixed(2)}%`;
@@ -67,6 +72,13 @@ export function alertsFor({ impactBps, usdIn, unlisted, linkNode }: AlertInput):
     });
   } else if (impactBps >= CAUTION_BPS) {
     alerts.push({ id: 'impact', level: 'caution', title: 'Significant price impact', text: `Estimated loss to impact for this order size: ${loss}.` });
+  }
+  if (slippageBps !== undefined && defaultSlippageBps !== undefined && slippageBps > defaultSlippageBps) {
+    const pct = `${slippageBps / 100}%`;
+    const text = `Slippage is ${pct}, above the default ${defaultSlippageBps / 100}%. The minimum you sign can be up to ${pct} below the quote, and anyone who sees the transaction before it is mined can take that difference.`;
+    alerts.push(slippageFromLink
+      ? { id: `slippage:${slippageBps}`, level: 'danger', title: 'This link set a high slippage', text: `${text} This value came from the link that opened this page.`, accept: `I accept a minimum up to ${pct} below the quote.` }
+      : { id: `slippage:${slippageBps}`, level: 'caution', title: 'High slippage', text });
   }
   for (const t of unlisted) {
     alerts.push({

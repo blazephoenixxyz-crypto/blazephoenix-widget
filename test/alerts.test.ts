@@ -75,6 +75,25 @@ test('alerts: every blocking warning is accepted on its own', () => {
   assert.equal(unaccepted(r.alerts, new Set(ids)).length, 0);
 });
 
+test('alerts: slippage above the default warns; set by the link, it blocks until accepted', () => {
+  const d = 50;
+  const at = (slippageBps: number, slippageFromLink = false) => alertsFor({ ...none, impactBps: 0, slippageBps, defaultSlippageBps: d, slippageFromLink });
+  for (const b of [0, d - 1, d]) {
+    assert.deepEqual(at(b).alerts, [], `bps ${b}`);
+    assert.deepEqual(at(b, true).alerts, [], `bps ${b} from link`);
+  }
+  for (const b of [d + 1, 100, 5000]) {
+    const mine = at(b);
+    assert.deepEqual(mine.alerts.map((a) => a.level), ['caution'], `bps ${b}`);
+    assert.equal(mine.needsAccept, false);
+    assert.ok(mine.alerts[0].text.includes(`${b / 100}%`), mine.alerts[0].text);
+    const link = at(b, true);
+    assert.deepEqual(link.alerts.map((a) => a.level), ['danger'], `bps ${b} from link`);
+    assert.equal(link.needsAccept, true);
+    assert.ok((link.alerts[0].accept ?? '').includes(`${b / 100}%`));
+  }
+});
+
 const A = '0x' + 'a'.repeat(40);
 const B = '0x' + 'b'.repeat(40);
 const pair = (o: Record<string, unknown>) => ({

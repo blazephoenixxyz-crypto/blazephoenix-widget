@@ -3,10 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CHAIN_IDS, PUBLIC_RPCS, assertWalletChain, chainIdOf, isRpcUrl, linkNodeFor, optionsFromAttributes,
+  CHAIN_IDS, DEFAULT_SLIPPAGE_BPS, PUBLIC_RPCS, assertWalletChain, chainIdOf, isRpcUrl, linkNodeFor, optionsFromAttributes, slippageOk,
   optionsFromEmbedUrl, resolveOptions, sdkOptions, slippageFromPercent,
 } from '../src/config.js';
 import { sdkTokenIn } from '../src/engine.js';
+import { BlazePhoenix, minOutFor } from '@blazephoenix/sdk';
 
 const ROUTER = '0x1111111111111111111111111111111111111111';
 const QUOTER = '0x2222222222222222222222222222222222222222';
@@ -134,6 +135,27 @@ test('chain aliases, chain list, slippage and amount bounds', () => {
   assert.equal(resolveOptions({ slippageBps: 5001 }).slippageBps, 50);
   assert.equal(resolveOptions({ amount: '1e18' }).amount, '');
   assert.equal(resolveOptions({ amount: '0.25' }).amount, '0.25');
+});
+
+test('slippage: the widget accepts exactly what the SDK accepts, and its default is the SDK default', () => {
+  const sdkOk = (b: number) => { try { minOutFor(1000n, b, 0n); return true; } catch { return false; } };
+  for (const b of [-1, 0, 1, 49, 50, 51, 100, 4999, 5000, 5001, 9999, 10000, 10001, 1.5, NaN, Infinity]) {
+    assert.equal(slippageOk(b), sdkOk(b), `bps ${b}`);
+    assert.equal(resolveOptions({ slippageBps: b }).slippageBps, sdkOk(b) ? b : DEFAULT_SLIPPAGE_BPS, `resolve ${b}`);
+    const pct = slippageFromPercent(String(b / 100));
+    if (Number.isInteger(b)) assert.equal(pct, sdkOk(b) ? b : undefined, `percent ${b / 100}`);
+  }
+  assert.equal(DEFAULT_SLIPPAGE_BPS, (new BlazePhoenix({}) as unknown as { slippageBps: number }).slippageBps);
+  assert.equal(resolveOptions({}).slippageBps, DEFAULT_SLIPPAGE_BPS);
+});
+
+test('slippage set by the hosted page link is marked as chosen by the link; the integrator\'s is not', () => {
+  const link = resolveOptions(optionsFromEmbedUrl('?slippage=50', ''));
+  assert.equal(link.slippageBps, 5000);
+  assert.equal(link.slippageFromLink, true);
+  assert.equal(resolveOptions(optionsFromEmbedUrl('?chain=base', '')).slippageFromLink, false);
+  assert.equal(resolveOptions(optionsFromAttributes({ 'data-slippage': '50' })).slippageFromLink, false);
+  assert.equal(resolveOptions({ slippageBps: 5000 }).slippageFromLink, false);
 });
 
 test('a provider without request() is ignored', () => {

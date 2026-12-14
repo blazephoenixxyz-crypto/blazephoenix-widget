@@ -126,7 +126,7 @@ A name that is not on the list is also looked up on Dexscreener, keeping only po
 
 ## Alerts
 
-The bands are the same as in the BlazePhoenix app. From 5 % price impact, an amber warning shows the estimated loss in USD. From 15 %, a red panel appears, and the swap cannot be reviewed until the user ticks that they accept the impact. A token that is not on the list gets its own red warning, with a link to its page on the explorer and the decimals the node reported for it: the user ticks that they checked both. On the hosted page, a node set by the link gets a red warning too. Each red warning has its own tick, and any change to the order clears them all.
+The bands are the same as in the BlazePhoenix app. From 5 % price impact, an amber warning shows the estimated loss in USD. From 15 %, a red panel appears, and the swap cannot be reviewed until the user ticks that they accept the impact. A token that is not on the list gets its own red warning, with a link to its page on the explorer and the decimals the node reported for it: the user ticks that they checked both. On the hosted page, a node set by the link gets a red warning too. A slippage above the default (0.5 %, the SDK's) gets an amber warning that states how far below the quote the signed minimum can go; when the hosted page's link set it, the warning is red and must be ticked. The accepted range is the SDK's own (`minOutFor`), 0 to 50 %. Each red warning has its own tick, and any change to the order clears them all.
 
 ## Third-party signals
 

@@ -18,6 +18,8 @@
 //     JavaScript API), never from the URL of the hosted iframe page.
 // =============================================================================
 
+import { minOutFor } from '@blazephoenix/sdk';
+
 export const SITE = 'https://blazephoenix.xyz';
 export const MANIFEST_URL = `${SITE}/api/deployments`;
 export const REPO_URL = 'https://github.com/blazephoenixxyz-crypto/blazephoenix-widget';
@@ -112,6 +114,8 @@ export interface WidgetOptions {
   amount?: string;
   /** Default slippage in basis points (default 50 = 0.5%). */
   slippageBps?: number;
+  /** Set by optionsFromEmbedUrl: the slippage came from a link, so above the default it must be accepted. */
+  slippageFromLink?: boolean;
   theme?: 'dark' | 'light';
   /** The host site's wallet (EIP-1193). When set, the widget uses it instead of its own connect button. */
   provider?: Eip1193Provider;
@@ -134,6 +138,8 @@ export interface ResolvedConfig {
   tokenOut: string;
   amount: string;
   slippageBps: number;
+  /** The slippage was chosen by the link that opened the hosted page. */
+  slippageFromLink: boolean;
   theme: 'dark' | 'light';
   provider?: Eip1193Provider;
   followProviderChain: boolean;
@@ -185,12 +191,22 @@ export function amountOk(v: unknown): v is string {
   return typeof v === 'string' && AMOUNT.test(v.trim());
 }
 
-/** "0.5" (percent) → 50 bps. Integer bps from 0 to 5000 (the SDK's bound). */
+/** The SDK's default slippage (its client uses 50 bps when none is given). A test pins the two together. */
+export const DEFAULT_SLIPPAGE_BPS = 50;
+
+/** A slippage in bps the SDK accepts: the bound is the SDK's own rule (minOutFor), not a second copy here. */
+export function slippageOk(bps: unknown): bps is number {
+  if (typeof bps !== 'number') return false;
+  try { minOutFor(1n, bps, 0n); return true; } catch { return false; }
+}
+
+/** "0.5" (percent) → 50 bps, when the SDK accepts it. */
 export function slippageFromPercent(v: unknown): number | undefined {
   if (typeof v !== 'string' && typeof v !== 'number') return undefined;
-  const n = Number(String(v).trim());
-  if (!Number.isFinite(n) || n < 0 || n > 50) return undefined;
-  return Math.round(n * 100);
+  const s = String(v).trim();
+  if (!s) return undefined;
+  const bps = Math.round(Number(s) * 100);
+  return slippageOk(bps) ? bps : undefined;
 }
 
 function pinOf(p: unknown, key: string, warnings: string[]): ContractPin | undefined {
@@ -272,8 +288,8 @@ export function resolveOptions(o: WidgetOptions = {}): ResolvedConfig {
   }
 
   const slip = o.slippageBps;
-  const slippageBps = typeof slip === 'number' && Number.isInteger(slip) && slip >= 0 && slip <= 5000 ? slip : 50;
-  if (slip !== undefined && slippageBps !== slip) warnings.push('slippageBps must be an integer from 0 to 5000: using 50');
+  const slippageBps = slippageOk(slip) ? slip : DEFAULT_SLIPPAGE_BPS;
+  if (slip !== undefined && slippageBps !== slip) warnings.push(`slippageBps is outside what the SDK accepts: using ${DEFAULT_SLIPPAGE_BPS}`);
 
   const tokens = (o.tokens ?? []).filter((t) =>
     t && chainIdOf(t.chainId) !== undefined && isAddress(t.address)
@@ -296,6 +312,7 @@ export function resolveOptions(o: WidgetOptions = {}): ResolvedConfig {
     tokenOut: tokenRef(o.tokenOut) ?? 'USDC',
     amount: amountOk(o.amount) ? o.amount.trim() : '',
     slippageBps,
+    slippageFromLink: o.slippageFromLink === true && slippageBps === slip,
     theme: o.theme === 'light' ? 'light' : 'dark',
     ...(provider ? { provider } : {}),
     followProviderChain: o.followProviderChain !== false,
@@ -357,7 +374,7 @@ export function optionsFromEmbedUrl(search: string, hash: string): WidgetOptions
   const amt = q.get('amt') ?? q.get('amount');
   if (amt) o.amount = amt;
   const slip = slippageFromPercent(q.get('slippage') ?? undefined);
-  if (slip !== undefined) o.slippageBps = slip;
+  if (slip !== undefined) { o.slippageBps = slip; o.slippageFromLink = true; }
   const theme = q.get('theme');
   if (theme === 'light' || theme === 'dark') o.theme = theme;
   const rpc: Record<string, string> = {};
