@@ -3,7 +3,7 @@
 An embeddable swap card for [BlazePhoenix](https://blazephoenix.xyz). One `<script>` tag puts it on any page; an `<iframe>` works too.
 
 - **Your nodes.** Set an RPC endpoint per network. Without one, the widget reads public nodes. Endpoints must be `https://` or `wss://`.
-- **Addresses that follow new deployments.** By default the contracts come from the published deployment manifest, the same source as the SDK and the MCP server's `get_deployments`. When a new version is published there, the widget picks it up with no new release. Your own pins always win.
+- **Addresses pinned in the release.** The contracts are the ones built into the `@blazephoenix/sdk` release the widget ships with. The published deployment manifest cannot move them or add a version, so a new deployment reaches the widget with a new release. Your own pins always win.
 - **Network choice, visible minimum.** The user picks the network. The minimum they will receive is shown before signing and can be set by hand.
 - **Your wallet or theirs.** The widget can connect the visitor's browser wallet (EIP-6963), or use the wallet your site already connected (any EIP-1193 provider).
 - **Swap only.** The UI is a single swap card, in English.
@@ -72,7 +72,7 @@ All options of `mount(target, options)`:
 | `chains` | list or comma-separated names | all five |
 | `rpc` | string, list, or `{ [chainId]: string \| string[] }` | public nodes |
 | `rpcFallback` | boolean | `true` |
-| `contracts` | `{ [chainId]: { router, quoter, hub?, solver?, core?, version? } }` | from the manifest |
+| `contracts` | `{ [chainId]: { router, quoter, hub?, solver?, core?, version? } }` | built into the SDK |
 | `manifest` | boolean | `true` |
 | `tokenIn`, `tokenOut` | symbol or `0x` address | `ETH`, then `USDC` (`USDG` on Robinhood Chain) |
 | `amount` | decimal string | empty |
@@ -91,7 +91,7 @@ Invalid values are ignored with a `console.warn` that starts with `[BlazePhoenix
         title="BlazePhoenix swap" style="width:100%;max-width:440px;height:640px;border:0"></iframe>
 ```
 
-The query string accepts `chain`, `chains`, `in`, `out`, `amt`, `slippage` (in percent) and `theme`. RPC endpoints go in the fragment (`#rpc-<chainId>=<url>`), which the browser never sends to a server.
+The query string accepts `chain`, `chains`, `in`, `out`, `amt`, `slippage` (in percent) and `theme`. RPC endpoints go in the fragment (`#rpc-<chainId>=<url>`), which the browser never sends to a server. Whoever writes the link chooses that node, and the node decides the quote and the minimum signed, so the card names it in a red warning: the visitor ticks that they trust it before any swap can be reviewed. To use your node with no warning, use the script tag.
 
 The hosted page sends its height to the parent as `{ type: 'bzp:embed-height', height }` via `postMessage`.
 
@@ -104,12 +104,11 @@ The hosted page never reads contract addresses from its URL. A link to blazephoe
 For each network the widget uses, in order of precedence:
 
 1. **Your pins** (`data-router-<id>` and the rest, or the `contracts` option).
-2. **The published manifest** at `https://blazephoenix.xyz/api/deployments`. It is fetched when the widget starts and is served with `Access-Control-Allow-Origin: *`.
-3. **The snapshot built into `@blazephoenix/sdk`.** It is used when the manifest is unreachable or turned off.
+2. **The addresses built into `@blazephoenix/sdk`**, for the newest version the SDK pins on that network.
 
-The manifest cannot move an address that is already built into the SDK. A version that only the manifest supplies is checked on your node before its first use: every address must hold code and, on 2.x, the contracts must report their version and reference each other. That check reads the contracts named in the manifest itself. It confirms a coherent deployment; it cannot tell who deployed it. If you want no runtime dependency on blazephoenix.xyz, pin the addresses or set `data-manifest="off"`.
+The published manifest at `https://blazephoenix.xyz/api/deployments` is still fetched when the widget starts (set `data-manifest="off"` to skip it), but it is an unsigned document, so it cannot change which contracts the widget uses: it cannot move an address built into the SDK, and a version that only the manifest supplies is not used. Before every quote and every swap the widget compares the set it is about to use, address by address, with the one built into the SDK, and refuses any difference. A new deployment therefore reaches the widget with a new SDK and widget release.
 
-The card shows which Router it uses, with its version and source: pinned by this site, from the published manifest, or built-in.
+The card shows which Router it uses, with its version and source: pinned by this site or built-in.
 
 ## Swaps, step by step
 
@@ -127,7 +126,7 @@ A name that is not on the list is also looked up on Dexscreener, keeping only po
 
 ## Alerts
 
-The bands are the same as in the BlazePhoenix app. From 5 % price impact, an amber warning shows the estimated loss in USD. From 15 %, a red panel appears, and the swap cannot be reviewed until the user ticks that they accept the impact. Any change to the order clears the tick. A token that is not on the list gets its own warning, with a link to its page on the explorer.
+The bands are the same as in the BlazePhoenix app. From 5 % price impact, an amber warning shows the estimated loss in USD. From 15 %, a red panel appears, and the swap cannot be reviewed until the user ticks that they accept the impact. A token that is not on the list gets its own red warning, with a link to its page on the explorer and the decimals the node reported for it: the user ticks that they checked both. On the hosted page, a node set by the link gets a red warning too. A slippage above the default (0.5 %, the SDK's) gets an amber warning that states how far below the quote the signed minimum can go; when the hosted page's link set it, the warning is red and must be ticked. The accepted range is the SDK's own (`minOutFor`), 0 to 50 %. Each red warning has its own tick, and any change to the order clears them all.
 
 ## Third-party signals
 
@@ -159,8 +158,9 @@ npm run check      # typecheck, build dist/widget.js, run the tests
 - RPC validation (https/wss only, public fallback, order);
 - attribute parsing;
 - the rule that the iframe URL never carries contract pins;
-- pins against the manifest, a published 2.0.0, and an unreachable manifest;
+- pins against the manifest, a version only the manifest publishes (not used), a set that differs from the SDK's (refused), and an unreachable manifest;
 - the wallet network check;
+- the swap sent after the approval is the reviewed order (network, tokens, amount, account), with a minimum at least the reviewed one in the same token, even if the card changes meanwhile;
 - the ETH wrap step;
 - a scan of the built file.
 

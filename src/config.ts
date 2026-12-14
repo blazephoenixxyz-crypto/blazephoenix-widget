@@ -5,14 +5,20 @@
 //  Rules:
 //   • RPC endpoints are https:// or wss:// only. Anything else is dropped and
 //     reported as a warning; the chain then uses public nodes.
+//   • An endpoint read from the hosted page's URL was chosen by whoever wrote the
+//     link, not by BlazePhoenix nor by the visitor. It is kept apart (linkRpc) so
+//     the card can make the visitor accept that node before any review.
 //   • Without an endpoint of yours, a chain reads public nodes only. The widget
 //     ships no API keys.
-//   • Contract addresses come from the deployment manifest BlazePhoenix
-//     publishes (the same registry as the SDK and the MCP server). Addresses
-//     you pin win over the manifest, chain by chain.
+//   • Contract addresses are the ones pinned in the @blazephoenix/sdk release this
+//     widget ships with. The deployment manifest BlazePhoenix publishes is an
+//     unsigned document: it can neither move a pinned address nor add a version
+//     the SDK does not pin. Addresses you pin win, chain by chain.
 //   • Pins are accepted from the host page only (script attributes or the
 //     JavaScript API), never from the URL of the hosted iframe page.
 // =============================================================================
+
+import { minOutFor } from '@blazephoenix/sdk';
 
 export const SITE = 'https://blazephoenix.xyz';
 export const MANIFEST_URL = `${SITE}/api/deployments`;
@@ -94,6 +100,9 @@ export interface WidgetOptions {
   chains?: (string | number)[] | string;
   /** Your node(s). A string or list binds to `chain`; a map is per chain ({ 8453: 'https://…' }). */
   rpc?: string | string[] | Record<string, string | string[]>;
+  /** Endpoints that came from a link (the hosted page's URL fragment). Used like `rpc`, but the
+   *  visitor must accept the node before reviewing a swap: whoever wrote the link chose it. */
+  linkRpc?: Record<string, string | string[]>;
   /** Fall back to public nodes when yours fail (default true). */
   rpcFallback?: boolean;
   /** Your contract addresses per chain: they win over the manifest. Router and Quoter together. */
@@ -105,6 +114,8 @@ export interface WidgetOptions {
   amount?: string;
   /** Default slippage in basis points (default 50 = 0.5%). */
   slippageBps?: number;
+  /** Set by optionsFromEmbedUrl: the slippage came from a link, so above the default it must be accepted. */
+  slippageFromLink?: boolean;
   theme?: 'dark' | 'light';
   /** The host site's wallet (EIP-1193). When set, the widget uses it instead of its own connect button. */
   provider?: Eip1193Provider;
@@ -119,12 +130,16 @@ export interface ResolvedConfig {
   /** Per chain, in the order they are tried: yours first, then public unless rpcFallback is false. */
   rpcs: Record<ChainId, string[]>;
   customRpcChains: ChainId[];
+  /** Per chain, the endpoints that came from a link (subset of rpcs). */
+  linkRpcs: Partial<Record<ChainId, string[]>>;
   contracts: Partial<Record<ChainId, ContractPin>>;
   manifest: boolean;
   tokenIn: string;
   tokenOut: string;
   amount: string;
   slippageBps: number;
+  /** The slippage was chosen by the link that opened the hosted page. */
+  slippageFromLink: boolean;
   theme: 'dark' | 'light';
   provider?: Eip1193Provider;
   followProviderChain: boolean;
@@ -176,12 +191,22 @@ export function amountOk(v: unknown): v is string {
   return typeof v === 'string' && AMOUNT.test(v.trim());
 }
 
-/** "0.5" (percent) → 50 bps. Integer bps from 0 to 5000 (the SDK's bound). */
+/** The SDK's default slippage (its client uses 50 bps when none is given). A test pins the two together. */
+export const DEFAULT_SLIPPAGE_BPS = 50;
+
+/** A slippage in bps the SDK accepts: the bound is the SDK's own rule (minOutFor), not a second copy here. */
+export function slippageOk(bps: unknown): bps is number {
+  if (typeof bps !== 'number') return false;
+  try { minOutFor(1n, bps, 0n); return true; } catch { return false; }
+}
+
+/** "0.5" (percent) → 50 bps, when the SDK accepts it. */
 export function slippageFromPercent(v: unknown): number | undefined {
   if (typeof v !== 'string' && typeof v !== 'number') return undefined;
-  const n = Number(String(v).trim());
-  if (!Number.isFinite(n) || n < 0 || n > 50) return undefined;
-  return Math.round(n * 100);
+  const s = String(v).trim();
+  if (!s) return undefined;
+  const bps = Math.round(Number(s) * 100);
+  return slippageOk(bps) ? bps : undefined;
 }
 
 function pinOf(p: unknown, key: string, warnings: string[]): ContractPin | undefined {
@@ -236,6 +261,15 @@ export function resolveOptions(o: WidgetOptions = {}): ResolvedConfig {
       if (l.length) mine[id] = [...(mine[id] ?? []), ...l];
     }
   }
+  const linkRpcs: Partial<Record<ChainId, string[]>> = {};
+  for (const [k, v] of Object.entries(o.linkRpc ?? {})) {
+    const id = chainIdOf(k);
+    if (!id) { warnings.push(`rpc: unknown network "${k}"`); continue; }
+    const l = rpcList(v, warnings, `rpc-${k}`);
+    if (!l.length) continue;
+    linkRpcs[id] = [...(linkRpcs[id] ?? []), ...l];
+    mine[id] = [...(mine[id] ?? []), ...l];
+  }
   const fallback = o.rpcFallback !== false;
   const rpcs = {} as Record<ChainId, string[]>;
   const customRpcChains: ChainId[] = [];
@@ -254,8 +288,8 @@ export function resolveOptions(o: WidgetOptions = {}): ResolvedConfig {
   }
 
   const slip = o.slippageBps;
-  const slippageBps = typeof slip === 'number' && Number.isInteger(slip) && slip >= 0 && slip <= 5000 ? slip : 50;
-  if (slip !== undefined && slippageBps !== slip) warnings.push('slippageBps must be an integer from 0 to 5000: using 50');
+  const slippageBps = slippageOk(slip) ? slip : DEFAULT_SLIPPAGE_BPS;
+  if (slip !== undefined && slippageBps !== slip) warnings.push(`slippageBps is outside what the SDK accepts: using ${DEFAULT_SLIPPAGE_BPS}`);
 
   const tokens = (o.tokens ?? []).filter((t) =>
     t && chainIdOf(t.chainId) !== undefined && isAddress(t.address)
@@ -271,12 +305,14 @@ export function resolveOptions(o: WidgetOptions = {}): ResolvedConfig {
     chains,
     rpcs,
     customRpcChains,
+    linkRpcs,
     contracts,
     manifest: o.manifest !== false,
     tokenIn: tokenRef(o.tokenIn) ?? 'ETH',
     tokenOut: tokenRef(o.tokenOut) ?? 'USDC',
     amount: amountOk(o.amount) ? o.amount.trim() : '',
     slippageBps,
+    slippageFromLink: o.slippageFromLink === true && slippageBps === slip,
     theme: o.theme === 'light' ? 'light' : 'dark',
     ...(provider ? { provider } : {}),
     followProviderChain: o.followProviderChain !== false,
@@ -338,7 +374,7 @@ export function optionsFromEmbedUrl(search: string, hash: string): WidgetOptions
   const amt = q.get('amt') ?? q.get('amount');
   if (amt) o.amount = amt;
   const slip = slippageFromPercent(q.get('slippage') ?? undefined);
-  if (slip !== undefined) o.slippageBps = slip;
+  if (slip !== undefined) { o.slippageBps = slip; o.slippageFromLink = true; }
   const theme = q.get('theme');
   if (theme === 'light' || theme === 'dark') o.theme = theme;
   const rpc: Record<string, string> = {};
@@ -346,11 +382,19 @@ export function optionsFromEmbedUrl(search: string, hash: string): WidgetOptions
     const m = /^rpc-(\d{1,10})$/.exec(k);
     if (m) rpc[m[1]] = rpc[m[1]] ? `${rpc[m[1]]},${v}` : v;
   }
-  if (Object.keys(rpc).length) o.rpc = rpc;
+  // Whoever wrote the link chose these nodes: the card asks the visitor to accept them.
+  if (Object.keys(rpc).length) o.linkRpc = rpc;
   return o;
 }
 
-/** The SDK client options for a resolved config: reads on these nodes, addresses from the manifest. */
+/** Hosts of the nodes a link chose for this chain, or undefined when the link chose none. */
+export function linkNodeFor(cfg: ResolvedConfig, chainId: ChainId): string | undefined {
+  const urls = cfg.linkRpcs[chainId] ?? [];
+  if (!urls.length) return undefined;
+  return [...new Set(urls.map((u) => new URL(u).host))].join(', ');
+}
+
+/** The SDK client options for a resolved config: reads on these nodes, addresses pinned in the SDK. */
 export function sdkOptions(cfg: ResolvedConfig) {
   const rpc: Record<string, string[]> = {};
   for (const id of CHAIN_IDS) rpc[String(id)] = cfg.rpcs[id];
@@ -362,10 +406,11 @@ export function sdkOptions(cfg: ResolvedConfig) {
     registry: {
       mode: cfg.manifest ? ('auto' as const) : ('embedded' as const),
       url: MANIFEST_URL,
-      // The manifest is what makes a new deployment (2.0.0) reach the widget without a new
-      // release. Every set that only the manifest supplies is still checked on the reading
-      // node before first use (verifyRemoteDeployments).
-      remoteVersions: true,
+      // Only versions whose Router and Quoter the SDK pins are used. A version that only the
+      // manifest supplies (an unsigned JSON) would let whoever can write it choose the
+      // contracts every embedded widget approves and swaps through, so a new deployment
+      // reaches the widget with a new SDK and widget release.
+      remoteVersions: false,
     },
     verifyRemoteDeployments: true,
     slippageBps: cfg.slippageBps,
