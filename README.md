@@ -160,6 +160,7 @@ npm run check      # typecheck, build dist/widget.js, run the tests
 - the rule that the iframe URL never carries contract pins;
 - pins against the manifest, a version only the manifest publishes (not used), a set that differs from the SDK's (refused), and an unreachable manifest;
 - the wallet network check;
+- the swap sent after the approval is the reviewed order (network, tokens, amount, account), with a minimum at least the reviewed one in the same token, even if the card changes meanwhile;
 - the ETH wrap step;
 - a scan of the built file.
 

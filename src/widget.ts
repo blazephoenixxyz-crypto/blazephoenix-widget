@@ -10,7 +10,7 @@ import {
   CHAIN_NAMES, DEFAULT_SLIPPAGE_BPS, EXPLORERS, SITE, resolveOptions, isAddress, linkNodeFor, slippageFromPercent,
   type Address, type ChainId, type Eip1193Provider, type ResolvedConfig, type WidgetOptions,
 } from './config.js';
-import { Engine, explain, switchChain, type Review } from './engine.js';
+import { Engine, explain, sameOrder, type Order, type Review } from './engine.js';
 import { LOGO_DATA_URI } from './logo.js';
 import { tokenIcon } from './logos.js';
 import { alertsFor, unaccepted, type Alert } from './alerts.js';
@@ -283,6 +283,17 @@ export class SwapWidget {
     try { return parseUnits(s, this.tout.decimals); } catch { return undefined; }
   }
 
+  /** The order the card shows right now, or undefined when it is not complete. */
+  private liveOrder(): Order | undefined {
+    const amountIn = this.amountIn();
+    if (!amountIn || !this.account) return undefined;
+    const userMinOut = this.customMinRaw();
+    return {
+      chainId: this.chainId, tokenIn: this.tin.address, tokenOut: this.tout.address, amountIn,
+      account: this.account, slippageBps: this.slippageBps, ...(userMinOut !== undefined ? { userMinOut } : {}),
+    };
+  }
+
   // ── actions ───────────────────────────────────────────────────────────────
 
   private setChain(id: ChainId) {
@@ -306,16 +317,15 @@ export class SwapWidget {
   }
 
   private async onReview() {
-    const amt = this.amountIn();
-    if (!amt || !this.provider || !this.account) return;
+    const order = this.liveOrder();
+    if (!order || !this.provider) return;
     if (this.customMin.trim() && this.customMinRaw() === undefined) { this.setStatus('error', 'The minimum is not a number in ' + this.tout.symbol + '.'); return; }
     this.busy = true;
     this.setStatus('info', 'Building the swap on your node…');
     try {
-      this.review = await this.engine.review({
-        chainId: this.chainId, tokenIn: this.tin.address, tokenOut: this.tout.address, amountIn: amt,
-        account: this.account, slippageBps: this.slippageBps, userMinOut: this.customMinRaw(),
-      });
+      const r = await this.engine.review(order);
+      // A change made while the review was being built leaves no review behind.
+      this.review = sameOrder(this.liveOrder(), r.order) ? r : undefined;
       this.status = null;
     } catch (e) {
       this.review = undefined;
@@ -327,26 +337,26 @@ export class SwapWidget {
 
   private async onConfirm() {
     const r = this.review;
-    const amt = this.amountIn();
-    if (!r || !amt || !this.provider || !this.account) return;
+    if (!r || !this.provider) return;
     const p = this.provider;
-    const from = this.account;
+    // What the user reviewed; execute() refuses to start unless the card still shows it.
+    const tin = this.tin;
+    const tout = this.tout;
+    const chainId = r.order.chainId;
     this.busy = true;
     try {
-      this.setStatus('info', `Switching your wallet to ${CHAIN_NAMES[this.chainId]}…`);
-      await switchChain(p, this.chainId);
-      for (const step of r.steps.filter((s) => s.kind !== 'swap')) {
-        this.setStatus('info', step.kind === 'wrap' ? 'Wrap ETH to WETH: confirm in your wallet…' : `Approve ${this.tin.symbol === 'ETH' ? 'WETH' : this.tin.symbol} for exactly this amount: confirm in your wallet…`);
-        await this.engine.send(p, from, step);
-      }
-      this.setStatus('info', 'Checking the swap once more on your node…');
-      const plan = await this.engine.finalSwap(r, {
-        chainId: this.chainId, tokenIn: this.tin.address, tokenOut: this.tout.address, amountIn: amt, account: from, slippageBps: this.slippageBps,
+      const { hash } = await this.engine.execute(r, {
+        provider: p,
+        live: () => this.liveOrder(),
+        status: (step, plan) => this.setStatus('info',
+          step === 'switch' ? `Switching your wallet to ${CHAIN_NAMES[chainId]}…`
+            : step === 'wrap' ? 'Wrap ETH to WETH: confirm in your wallet…'
+              : step === 'approve' ? `Approve ${tin.symbol === 'ETH' ? 'WETH' : tin.symbol} for exactly this amount: confirm in your wallet…`
+                : step === 'check' ? 'Checking the swap once more on your node…'
+                  : `Swap: confirm in your wallet (minimum ${fmt(plan!.minOut, tout.decimals)} ${tout.symbol})…`),
       });
-      this.setStatus('info', `Swap: confirm in your wallet (minimum ${fmt(plan.minOut, this.tout.decimals)} ${this.tout.symbol})…`);
-      const hash = await this.engine.send(p, from, { kind: 'swap', chainId: plan.tx.chainId, to: plan.tx.to, data: plan.tx.data, value: plan.tx.value });
       this.review = undefined;
-      this.status = { kind: 'ok', text: 'Swap confirmed.', link: `${EXPLORERS[this.chainId]}/tx/${hash}` };
+      this.status = { kind: 'ok', text: 'Swap confirmed.', link: `${EXPLORERS[chainId]}/tx/${hash}` };
       void this.refreshBalance();
     } catch (e) {
       this.status = { kind: 'error', text: explain(e) };
