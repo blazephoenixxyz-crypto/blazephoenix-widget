@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CHAIN_IDS, PUBLIC_RPCS, assertWalletChain, chainIdOf, isRpcUrl, optionsFromAttributes,
+  CHAIN_IDS, PUBLIC_RPCS, assertWalletChain, chainIdOf, isRpcUrl, linkNodeFor, optionsFromAttributes,
   optionsFromEmbedUrl, resolveOptions, sdkOptions, slippageFromPercent,
 } from '../src/config.js';
 import { sdkTokenIn } from '../src/engine.js';
@@ -95,6 +95,21 @@ test('the hosted page reads RPC endpoints from the fragment only, and drops http
   assert.deepEqual(q.rpcs[8453], [...PUBLIC_RPCS[8453]]);
   const h = resolveOptions(optionsFromEmbedUrl('', '#rpc-1=http%3A%2F%2Fplain.example'));
   assert.deepEqual(h.rpcs[1], [...PUBLIC_RPCS[1]]);
+});
+
+test('a node set by the hosted page link is marked as chosen by the link; the integrator\'s node is not', () => {
+  const link = resolveOptions(optionsFromEmbedUrl('?chain=base', '#rpc-8453=https%3A%2F%2Fnode.attacker.example&rpc-10=wss%3A%2F%2Fop.attacker.example%2Fws'));
+  assert.equal(link.rpcs[8453][0], 'https://node.attacker.example');
+  assert.equal(linkNodeFor(link, 8453), 'node.attacker.example');
+  assert.equal(linkNodeFor(link, 10), 'op.attacker.example');
+  assert.equal(linkNodeFor(link, 1), undefined, 'a chain the link did not touch reads public nodes, no gate');
+  for (const mine of [
+    resolveOptions(optionsFromAttributes({ 'data-rpc-8453': 'https://node.integrator.example' })),
+    resolveOptions({ rpc: { 8453: 'https://node.integrator.example' } }),
+  ]) {
+    assert.equal(mine.rpcs[8453][0], 'https://node.integrator.example');
+    assert.equal(linkNodeFor(mine, 8453), undefined);
+  }
 });
 
 test('manifest: on by default with remote versions; off with data-manifest="off"', () => {

@@ -27,6 +27,7 @@ export function partnerView(symbol: string, s: ThirdPartySignals | undefined, pr
   else if (pos.status === 'not_listed') v.rows.push([`${symbol} issuer check`, `${pos.headline} (${pos.provider}); not on the list doesn't mean fake`]);
   else if (pos.status === 'impostor') {
     v.alert = {
+      id: `impostor:${symbol}`,
       level: 'caution',
       title: `${symbol} resembles listed ${pos.imitatesSymbol ?? 'stock'}`,
       text: `${pos.provider} (${THIRD_PARTY_LABEL.toLowerCase()}): this address is not on ${pos.issuer ?? 'the issuer'}'s list and resembles ${pos.imitatesSymbol ?? 'a listed token'}. Check the address before you swap.`,

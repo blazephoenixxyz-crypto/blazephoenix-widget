@@ -91,7 +91,7 @@ Invalid values are ignored with a `console.warn` that starts with `[BlazePhoenix
         title="BlazePhoenix swap" style="width:100%;max-width:440px;height:640px;border:0"></iframe>
 ```
 
-The query string accepts `chain`, `chains`, `in`, `out`, `amt`, `slippage` (in percent) and `theme`. RPC endpoints go in the fragment (`#rpc-<chainId>=<url>`), which the browser never sends to a server.
+The query string accepts `chain`, `chains`, `in`, `out`, `amt`, `slippage` (in percent) and `theme`. RPC endpoints go in the fragment (`#rpc-<chainId>=<url>`), which the browser never sends to a server. Whoever writes the link chooses that node, and the node decides the quote and the minimum signed, so the card names it in a red warning: the visitor ticks that they trust it before any swap can be reviewed. To use your node with no warning, use the script tag.
 
 The hosted page sends its height to the parent as `{ type: 'bzp:embed-height', height }` via `postMessage`.
 
@@ -127,7 +127,7 @@ A name that is not on the list is also looked up on Dexscreener, keeping only po
 
 ## Alerts
 
-The bands are the same as in the BlazePhoenix app. From 5 % price impact, an amber warning shows the estimated loss in USD. From 15 %, a red panel appears, and the swap cannot be reviewed until the user ticks that they accept the impact. Any change to the order clears the tick. A token that is not on the list gets its own warning, with a link to its page on the explorer.
+The bands are the same as in the BlazePhoenix app. From 5 % price impact, an amber warning shows the estimated loss in USD. From 15 %, a red panel appears, and the swap cannot be reviewed until the user ticks that they accept the impact. A token that is not on the list gets its own red warning, with a link to its page on the explorer and the decimals the node reported for it: the user ticks that they checked both. On the hosted page, a node set by the link gets a red warning too. Each red warning has its own tick, and any change to the order clears them all.
 
 ## Third-party signals
 

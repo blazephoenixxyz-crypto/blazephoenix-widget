@@ -7,13 +7,13 @@
 import { formatUnits, parseUnits } from 'viem';
 import { minOutFor, thirdPartySignals, type Quote, type ThirdPartySignals } from '@blazephoenix/sdk';
 import {
-  CHAIN_NAMES, EXPLORERS, SITE, resolveOptions, isAddress,
+  CHAIN_NAMES, EXPLORERS, SITE, resolveOptions, isAddress, linkNodeFor,
   type Address, type ChainId, type Eip1193Provider, type ResolvedConfig, type WidgetOptions,
 } from './config.js';
 import { Engine, explain, switchChain, type Review } from './engine.js';
 import { LOGO_DATA_URI } from './logo.js';
 import { tokenIcon } from './logos.js';
-import { alertsFor } from './alerts.js';
+import { alertsFor, unaccepted, type Alert } from './alerts.js';
 import { searchDexscreener } from './dexscreener.js';
 import { partnerView, THIRD_PARTY_LABEL, THIRD_PARTY_NOTE } from './partners.js';
 import { TOKEN_LIST } from './tokens.js';
@@ -83,8 +83,8 @@ export class SwapWidget {
   private busy = false;
   private status: { kind: 'info' | 'error' | 'ok'; text: string; link?: string } | null = null;
   private picker: 'in' | 'out' | null = null;
-  /** Ticked "I accept the price impact" for the current order (red band); any change clears it. */
-  private riskAccepted = false;
+  /** Ids of the blocking warnings ticked for the current order; any change clears them. */
+  private accepted = new Set<string>();
   private wallets: { name: string; icon?: string; provider: Eip1193Provider }[] | null = null;
   private extra = new Map<string, Tok>();
   /** Third-party signals per chain:address (undefined while loading); fetched once, for stocks and unlisted tokens. */
@@ -227,7 +227,7 @@ export class SwapWidget {
 
   private invalidate() {
     this.review = undefined;
-    this.riskAccepted = false;
+    this.accepted.clear();
     this.render();
     this.schedule(350);
   }
@@ -383,7 +383,7 @@ export class SwapWidget {
     // Pay
     const amountInput = h('input', {
       class: 'amt', inputmode: 'decimal', placeholder: '0.0', 'aria-label': 'Amount to pay', autocomplete: 'off',
-      oninput: (e) => { this.amount = (e.target as HTMLInputElement).value.replace(',', '.'); this.review = undefined; this.riskAccepted = false; this.renderState(); this.schedule(450); },
+      oninput: (e) => { this.amount = (e.target as HTMLInputElement).value.replace(',', '.'); this.review = undefined; this.accepted.clear(); this.renderState(); this.schedule(450); },
     });
     amountInput.value = this.amount;
     const bal = h('button', { class: 'bal', title: 'Use full balance', onclick: () => {
@@ -557,13 +557,14 @@ export class SwapWidget {
       else if (this.review?.plan.approval) rows.push(['Steps', `approve ${this.tin.symbol} (exact amount) → swap`]);
       details.append(...rows.map(([k, v]) => h('div', { class: 'drow' }, h('span', {}, k), h('span', {}, v))));
     }
-    const { alerts: list, needsAccept } = q
+    const list: Alert[] = q
       ? alertsFor({
         impactBps: q.checks.priceImpact.bps,
         usdIn: this.usdIn,
-        unlisted: [this.tin, this.tout].filter((t) => !t.listed).map((t) => ({ symbol: t.symbol, link: `${EXPLORERS[this.chainId]}/token/${t.address}` })),
-      })
-      : { alerts: [], needsAccept: false };
+        unlisted: [this.tin, this.tout].filter((t) => !t.listed).map((t) => ({ symbol: t.symbol, link: `${EXPLORERS[this.chainId]}/token/${t.address}`, decimals: t.decimals })),
+        linkNode: linkNodeFor(this.cfg, this.chainId),
+      }).alerts
+      : [];
     if (q) for (const t of [this.tin, this.tout]) {
       const a = partnerView(t.symbol, this.signals.get(this.sigKey(t)), null, EXPLORERS[this.chainId]).alert;
       if (a) list.push(a);
@@ -571,9 +572,9 @@ export class SwapWidget {
     this.ui.alerts.replaceChildren(...list.map((a) => h('div', { class: `alert ${a.level}`, role: a.level === 'danger' ? 'alert' : 'note' },
       h('b', {}, `⚠ ${a.title}`), h('p', {}, a.text),
       a.link ? h('a', { href: a.link, target: '_blank', rel: 'noopener' }, 'Check the address ↗') : null,
-      a.level === 'danger' ? h('label', { class: 'accept' },
-        h('input', { type: 'checkbox', checked: this.riskAccepted, onchange: (e) => { this.riskAccepted = (e.target as HTMLInputElement).checked; this.renderState(); } }),
-        'I understand this pool\'s liquidity is thin and I accept the price impact of my order.') : null)));
+      a.accept !== undefined ? h('label', { class: 'accept' },
+        h('input', { type: 'checkbox', checked: this.accepted.has(a.id), onchange: (e) => { if ((e.target as HTMLInputElement).checked) this.accepted.add(a.id); else this.accepted.delete(a.id); this.renderState(); } }),
+        a.accept) : null)));
     status.replaceChildren();
     status.className = `status ${this.status?.kind ?? ''}`;
     if (this.status) {
@@ -587,7 +588,7 @@ export class SwapWidget {
     else if (this.busy) label = 'Working…';
     else if (!amt) label = 'Enter an amount';
     else if (!q) label = 'No quote yet';
-    else if (needsAccept && !this.riskAccepted) label = 'Accept the price impact to continue';
+    else if (unaccepted(list, this.accepted).length) label = 'Tick the box under each warning to continue';
     else if (!this.review) { label = 'Review swap'; on = () => void this.onReview(); }
     else { const n = this.review.steps.length; label = n > 1 ? `Confirm · ${n} transactions` : 'Confirm swap'; on = () => void this.onConfirm(); }
     cta.textContent = label;

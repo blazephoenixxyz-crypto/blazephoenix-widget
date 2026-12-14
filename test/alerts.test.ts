@@ -2,7 +2,7 @@
 // Dexscreener parsing with the market-tier gates, and the stock rows of the generated list.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alertsFor, impactCostUsd, CAUTION_BPS, DANGER_BPS } from '../src/alerts.js';
+import { alertsFor, impactCostUsd, unaccepted, CAUTION_BPS, DANGER_BPS } from '../src/alerts.js';
 import { parseSearch } from '../src/dexscreener.js';
 import { TOKEN_LIST } from '../src/tokens.js';
 
@@ -33,10 +33,46 @@ test('alerts: loss in USD only when the input value is measured', () => {
 });
 
 test('alerts: every unlisted token warns with its explorer link', () => {
-  const r = alertsFor({ usdIn: null, impactBps: 0, unlisted: [{ symbol: 'ABC', link: 'https://basescan.org/token/0x1' }] });
+  const r = alertsFor({ usdIn: null, impactBps: 0, unlisted: [{ symbol: 'ABC', link: 'https://basescan.org/token/0x1', decimals: 18 }] });
   assert.equal(r.alerts.length, 1);
   assert.equal(r.alerts[0].link, 'https://basescan.org/token/0x1');
   assert.match(r.alerts[0].title, /ABC is not on our list/);
+});
+
+test('alerts: a node chosen by the link that opened the page blocks the review until accepted, at any impact', () => {
+  const r = alertsFor({ usdIn: '1000', impactBps: 0, unlisted: [], linkNode: 'node.example' });
+  assert.equal(r.needsAccept, true);
+  assert.deepEqual(r.alerts.map((a) => a.level), ['danger']);
+  assert.match(r.alerts[0].text, /node\.example/);
+  assert.match(r.alerts[0].accept ?? '', /node\.example/);
+  assert.equal(unaccepted(r.alerts, new Set()).length, 1);
+  assert.equal(unaccepted(r.alerts, new Set([r.alerts[0].id])).length, 0);
+  assert.equal(alertsFor({ ...none, impactBps: 0 }).needsAccept, false, 'no link node, no gate');
+});
+
+test('alerts: decimals of an unlisted token come from the node, so they are shown and must be confirmed', () => {
+  for (const decimals of [0, 6, 18, 36]) {
+    const r = alertsFor({ usdIn: null, impactBps: 0, unlisted: [{ symbol: 'ABC', link: 'https://basescan.org/token/0x1', decimals }] });
+    assert.equal(r.needsAccept, true, `decimals ${decimals}`);
+    assert.equal(r.alerts[0].level, 'danger');
+    assert.match(r.alerts[0].text, new RegExp(`\\(${decimals}\\)`));
+    assert.match(r.alerts[0].accept ?? '', new RegExp(`ABC has ${decimals} decimals`));
+  }
+});
+
+test('alerts: every blocking warning is accepted on its own', () => {
+  const r = alertsFor({
+    usdIn: '1000', impactBps: DANGER_BPS, linkNode: 'node.example',
+    unlisted: [{ symbol: 'ABC', link: 'https://basescan.org/token/0x1', decimals: 6 }, { symbol: 'XYZ', link: 'https://basescan.org/token/0x2', decimals: 9 }],
+  });
+  const ids = r.alerts.filter((a) => a.accept).map((a) => a.id);
+  assert.equal(ids.length, 4);
+  assert.equal(new Set(ids).size, 4, 'ids are distinct');
+  for (const id of ids) {
+    const left = unaccepted(r.alerts, new Set(ids.filter((x) => x !== id)));
+    assert.deepEqual(left.map((a) => a.id), [id], `only ${id} left`);
+  }
+  assert.equal(unaccepted(r.alerts, new Set(ids)).length, 0);
 });
 
 const A = '0x' + 'a'.repeat(40);

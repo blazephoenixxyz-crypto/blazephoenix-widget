@@ -5,6 +5,9 @@
 //  Rules:
 //   • RPC endpoints are https:// or wss:// only. Anything else is dropped and
 //     reported as a warning; the chain then uses public nodes.
+//   • An endpoint read from the hosted page's URL was chosen by whoever wrote the
+//     link, not by BlazePhoenix nor by the visitor. It is kept apart (linkRpc) so
+//     the card can make the visitor accept that node before any review.
 //   • Without an endpoint of yours, a chain reads public nodes only. The widget
 //     ships no API keys.
 //   • Contract addresses come from the deployment manifest BlazePhoenix
@@ -94,6 +97,9 @@ export interface WidgetOptions {
   chains?: (string | number)[] | string;
   /** Your node(s). A string or list binds to `chain`; a map is per chain ({ 8453: 'https://…' }). */
   rpc?: string | string[] | Record<string, string | string[]>;
+  /** Endpoints that came from a link (the hosted page's URL fragment). Used like `rpc`, but the
+   *  visitor must accept the node before reviewing a swap: whoever wrote the link chose it. */
+  linkRpc?: Record<string, string | string[]>;
   /** Fall back to public nodes when yours fail (default true). */
   rpcFallback?: boolean;
   /** Your contract addresses per chain: they win over the manifest. Router and Quoter together. */
@@ -119,6 +125,8 @@ export interface ResolvedConfig {
   /** Per chain, in the order they are tried: yours first, then public unless rpcFallback is false. */
   rpcs: Record<ChainId, string[]>;
   customRpcChains: ChainId[];
+  /** Per chain, the endpoints that came from a link (subset of rpcs). */
+  linkRpcs: Partial<Record<ChainId, string[]>>;
   contracts: Partial<Record<ChainId, ContractPin>>;
   manifest: boolean;
   tokenIn: string;
@@ -236,6 +244,15 @@ export function resolveOptions(o: WidgetOptions = {}): ResolvedConfig {
       if (l.length) mine[id] = [...(mine[id] ?? []), ...l];
     }
   }
+  const linkRpcs: Partial<Record<ChainId, string[]>> = {};
+  for (const [k, v] of Object.entries(o.linkRpc ?? {})) {
+    const id = chainIdOf(k);
+    if (!id) { warnings.push(`rpc: unknown network "${k}"`); continue; }
+    const l = rpcList(v, warnings, `rpc-${k}`);
+    if (!l.length) continue;
+    linkRpcs[id] = [...(linkRpcs[id] ?? []), ...l];
+    mine[id] = [...(mine[id] ?? []), ...l];
+  }
   const fallback = o.rpcFallback !== false;
   const rpcs = {} as Record<ChainId, string[]>;
   const customRpcChains: ChainId[] = [];
@@ -271,6 +288,7 @@ export function resolveOptions(o: WidgetOptions = {}): ResolvedConfig {
     chains,
     rpcs,
     customRpcChains,
+    linkRpcs,
     contracts,
     manifest: o.manifest !== false,
     tokenIn: tokenRef(o.tokenIn) ?? 'ETH',
@@ -346,8 +364,16 @@ export function optionsFromEmbedUrl(search: string, hash: string): WidgetOptions
     const m = /^rpc-(\d{1,10})$/.exec(k);
     if (m) rpc[m[1]] = rpc[m[1]] ? `${rpc[m[1]]},${v}` : v;
   }
-  if (Object.keys(rpc).length) o.rpc = rpc;
+  // Whoever wrote the link chose these nodes: the card asks the visitor to accept them.
+  if (Object.keys(rpc).length) o.linkRpc = rpc;
   return o;
+}
+
+/** Hosts of the nodes a link chose for this chain, or undefined when the link chose none. */
+export function linkNodeFor(cfg: ResolvedConfig, chainId: ChainId): string | undefined {
+  const urls = cfg.linkRpcs[chainId] ?? [];
+  if (!urls.length) return undefined;
+  return [...new Set(urls.map((u) => new URL(u).host))].join(', ');
 }
 
 /** The SDK client options for a resolved config: reads on these nodes, addresses from the manifest. */
