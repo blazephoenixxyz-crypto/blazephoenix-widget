@@ -19,7 +19,7 @@
     "check": "npm run typecheck && npm run build && npm test"
   },
   "dependencies": {
-    "@blazephoenix/sdk": "1.9.0",
+    "@blazephoenix/sdk": "1.10.0",
     "viem": "^2.21.0"
   },
   "devDependencies": {
